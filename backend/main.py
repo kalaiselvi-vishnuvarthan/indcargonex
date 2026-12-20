@@ -3,6 +3,7 @@ import csv
 from datetime import datetime, timezone
 import io
 import json
+import os
 import re
 import secrets
 import traceback
@@ -155,9 +156,26 @@ async def unhandled_exception_handler(_request: Request, exc: Exception) -> JSON
         content={"detail": f"Internal server error ({type(exc).__name__} at {loc}): {msg}"},
     )
 
+_env_cors_raw = os.getenv("CORS_ORIGINS", "")
+_merged_cors_origins = list(
+    dict.fromkeys(
+        [
+            *[
+                origin.strip().rstrip("/")
+                for origin in _env_cors_raw.split(",")
+                if origin.strip()
+            ],
+            *[origin.strip().rstrip("/") for origin in CORS_ORIGINS if origin.strip()],
+            "https://indcargonex.vercel.app",
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+        ]
+    )
+)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=CORS_ORIGINS,
+    allow_origins=_merged_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

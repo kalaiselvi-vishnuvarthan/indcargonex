@@ -275,12 +275,35 @@ export class ApiError extends Error {
   }
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 65_000
+const HEALTH_RETRY_DELAY_MS = 2_000
+
+async function fetchWithTimeout(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  if (init?.signal) {
+    return fetch(url, init)
+  }
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    })
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers)
   if (currentJwtToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${currentJwtToken}`)
   }
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  const res = await fetchWithTimeout(`${API_BASE_URL}${path}`, {
     ...init,
     headers,
   })
@@ -377,7 +400,28 @@ export async function lookupUserByUidApi(uid: string): Promise<UserLookupResult>
 }
 
 export async function checkBackendHealth(): Promise<ApiHealthResponse> {
-  return requestJson<ApiHealthResponse>('/api/health')
+  const maxAttempts = 2
+  let lastError: unknown = null
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await requestJson<ApiHealthResponse>('/api/health')
+    } catch (err) {
+      lastError = err
+      const isTransientColdStart =
+        !(err instanceof ApiError) || err.status >= 500
+      if (!isTransientColdStart || attempt >= maxAttempts) {
+        throw err
+      }
+      await new Promise((resolve) =>
+        window.setTimeout(resolve, HEALTH_RETRY_DELAY_MS),
+      )
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Backend health check failed')
 }
 
 export async function fetchShipments(): Promise<ApiShipmentSummary[]> {

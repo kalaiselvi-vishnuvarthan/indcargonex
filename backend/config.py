@@ -35,7 +35,10 @@ def get_google_client_id() -> str:
 SMTP_EMAIL: str = os.getenv("SMTP_EMAIL", "").strip()
 SMTP_APP_PASSWORD: str = os.getenv("SMTP_APP_PASSWORD", "").strip()
 
-_raw_origins = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+_raw_origins = os.getenv(
+    "CORS_ORIGINS",
+    "https://indcargonex.vercel.app,http://localhost:5173,http://127.0.0.1:5173",
+)
 CORS_ORIGINS: list[str] = list(
     dict.fromkeys(
         [
@@ -44,6 +47,7 @@ CORS_ORIGINS: list[str] = list(
                 for origin in _raw_origins.split(",")
                 if origin.strip()
             ],
+            "https://indcargonex.vercel.app",
             "http://localhost:5173",
             "http://127.0.0.1:5173",
         ]
