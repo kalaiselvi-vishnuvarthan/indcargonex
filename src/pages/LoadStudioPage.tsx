@@ -23,6 +23,7 @@ import {
 } from '../components/Container3DViewer'
 import { buildDynamicStopZones, getStopColorHex, VEHICLE_PRESETS } from '../data/mockData'
 import {
+  API_BASE_URL,
   ApiError,
   type ApiOptimizeResponse,
   type ApiVehicleRecommendation,
@@ -734,7 +735,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
         setAiError(err.message)
       } else {
         setAiError(
-          'Unable to reach FastAPI backend at http://127.0.0.1:8001. Ensure uvicorn is running.',
+          `Unable to reach FastAPI backend at ${API_BASE_URL}. Ensure the backend service is running.`,
         )
       }
     } finally {
@@ -756,7 +757,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
         setFileError(err.message)
       } else {
         setFileError(
-          'Unable to reach FastAPI backend at http://127.0.0.1:8001. Ensure uvicorn is running.',
+          `Unable to reach FastAPI backend at ${API_BASE_URL}. Ensure the backend service is running.`,
         )
       }
     } finally {

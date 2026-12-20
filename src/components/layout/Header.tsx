@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { Check, ChevronDown, Copy, Menu, Plus, UserCheck } from 'lucide-react'
+import { API_BASE_URL } from '../../services/api'
 import type { AuthUser, BackendHealth, NavScreen, ShipmentSummary } from '../../types/cargo'
 
 interface HeaderProps {
@@ -146,7 +147,7 @@ export const Header: React.FC<HeaderProps> = ({
               ? backendHealth.geminiConfigured
                 ? 'Turso libSQL connected and Gemini AI extraction ready'
                 : 'Turso libSQL connected'
-              : 'FastAPI backend unreachable at 127.0.0.1:8001'
+              : `FastAPI backend unreachable at ${API_BASE_URL}`
           }
         >
           <span

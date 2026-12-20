@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { PackageTagList, StatusBadge, StopBadge } from '../components/ui/Badges'
 import { buildDynamicStopZones } from '../data/mockData'
+import { API_BASE_URL } from '../services/api'
 import type {
   AuthUser,
   BackendHealth,
@@ -158,9 +159,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         >
           <span>
             <strong>API Disconnected:</strong> Live FastAPI backend is unreachable at{' '}
-            <code className="font-mono text-[11px]">http://127.0.0.1:8001</code>. Start with{' '}
-            <code className="font-mono text-[11px]">npm run dev</code> (or{' '}
-            <code className="font-mono text-[11px]">uvicorn main:app --port 8001</code>) for Gemini AI extraction, alignment locking, and QR verification.
+            <code className="font-mono text-[11px]">{API_BASE_URL}</code>. Ensure the backend service is running for Gemini AI extraction, alignment locking, and QR verification.
           </span>
         </div>
       )}

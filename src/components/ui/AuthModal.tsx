@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import {
+  API_BASE_URL,
   ApiError,
   bindEmailApi,
   bindGoogleApi,
@@ -346,7 +347,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     setError('Configure GOOGLE_CLIENT_ID in backend/.env to bind Gmail.')
                   }
                 } catch {
-                  setError('Backend API unreachable at http://127.0.0.1:8001.')
+                  setError(`Backend API unreachable at ${API_BASE_URL}.`)
                 }
               }}
               className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-[#CBD5E1] bg-white py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9]"
@@ -688,7 +689,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   } catch {
                     setGoogleStatus('offline')
                     setError(
-                      'Backend API unreachable at http://127.0.0.1:8001 — start both servers with `npm run dev` in PowerShell first.',
+                      `Backend API unreachable at ${API_BASE_URL} — verify the backend server is running and CORS allows this origin.`,
                     )
                   }
                 }}

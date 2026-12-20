@@ -13,9 +13,10 @@ import type {
   VehicleId,
 } from '../types/cargo'
 
-const API_BASE =
-  (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, '') ||
-  (import.meta.env.DEV ? '' : 'http://127.0.0.1:8001')
+export const API_BASE_URL = (
+  (import.meta.env.VITE_API_URL as string | undefined)?.trim() ||
+  'http://127.0.0.1:8001'
+).replace(/\/+$/, '')
 
 let currentJwtToken: string | null = null
 
@@ -279,7 +280,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   if (currentJwtToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${currentJwtToken}`)
   }
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers,
   })
@@ -657,7 +658,7 @@ export async function downloadShipmentCsvApi(
   if (currentJwtToken) {
     headers.set('Authorization', `Bearer ${currentJwtToken}`)
   }
-  const res = await fetch(`${API_BASE}${endpoint}`, { headers })
+  const res = await fetch(`${API_BASE_URL}${endpoint}`, { headers })
   if (!res.ok) {
     let detail = `Export failed (${res.status})`
     try {
@@ -684,7 +685,7 @@ export async function downloadShipmentCsvApi(
 }
 
 export function getPackageQrPngUrl(packageId: string): string {
-  return `${API_BASE}/api/packages/${encodeURIComponent(packageId)}/qr`
+  return `${API_BASE_URL}/api/packages/${encodeURIComponent(packageId)}/qr`
 }
 
 export function mapApiShipmentSummary(s: ApiShipmentSummary): ShipmentSummary {

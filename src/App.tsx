@@ -12,6 +12,7 @@ import { OverviewPage } from './pages/OverviewPage'
 import { QrVerificationPage } from './pages/QrVerificationPage'
 import { ReportsLabelsPage } from './pages/ReportsLabelsPage'
 import {
+  API_BASE_URL,
   ApiError,
   type ApiCustodyStopSummary,
   bulkCreatePackages,
@@ -498,7 +499,7 @@ export function App() {
         detail:
           err instanceof ApiError
             ? err.message
-            : 'Unable to reach FastAPI backend at http://127.0.0.1:8001',
+            : `Unable to reach FastAPI backend at ${API_BASE_URL}`,
       }
     }
   }
@@ -549,7 +550,7 @@ export function App() {
         <div className="mx-auto flex min-h-screen max-w-4xl flex-col items-center justify-center p-5">
           {!backendHealth.connected && (
             <div className="mb-4 w-full max-w-md rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-xs text-[#B91C1C]">
-              Backend API unreachable at <code className="font-mono">http://127.0.0.1:8001</code>. Start both servers with <code className="font-mono">npm run dev</code> before signing in.
+              Backend API unreachable at <code className="font-mono">{API_BASE_URL}</code>. Ensure the backend service is running and reachable before signing in.
             </div>
           )}
           <AuthModal
