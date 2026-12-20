@@ -90,7 +90,11 @@ const STATUS_STYLES: Record<
 }
 
 export const StatusBadge: React.FC<{ status: PackageStatus }> = ({ status }) => {
-  const cfg = STATUS_STYLES[status]
+  const cfg = STATUS_STYLES[status] ?? {
+    label: String(status || 'Unknown'),
+    classes: 'bg-[#F1F5F9] text-[#475569] border-[#CBD5E1]',
+    dot: 'bg-[#64748B]',
+  }
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${cfg.classes}`}

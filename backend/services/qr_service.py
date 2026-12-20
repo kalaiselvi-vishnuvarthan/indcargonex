@@ -27,7 +27,7 @@ def generate_signed_qr_token(
     package_id: str,
     stop_number: int,
     sender_uid: str = "0000000000",
-    receiver_uid: str = "0000000000",
+    receiver_uid: str | None = None,
     nonce: str | None = None,
 ) -> str:
     """
@@ -36,8 +36,8 @@ def generate_signed_qr_token(
     Format: ICN|<shipment_id>|<package_id>|<stop_number>|<sender_uid>|<receiver_uid>|<nonce>|<sig>
     """
     token_nonce = (nonce or secrets.token_hex(4)).upper()
-    s_uid = (sender_uid or "0000000000").strip()
-    r_uid = (receiver_uid or "0000000000").strip()
+    s_uid = (sender_uid or "0000000000").strip() or "0000000000"
+    r_uid = (receiver_uid or "").strip() or "NONE"
     payload = f"{shipment_id}|{package_id}|{stop_number}|{s_uid}|{r_uid}|{token_nonce}"
     sig = _compute_hmac_sig(payload)
     return f"ICN|{payload}|{sig}"
@@ -80,8 +80,8 @@ def verify_signed_qr_token(qr_token: str) -> tuple[bool, dict[str, Any] | None]:
         "shipment_id": shipment_id,
         "package_id": package_id,
         "stop_number": stop_number,
-        "sender_uid": sender_uid,
-        "receiver_uid": receiver_uid,
+        "sender_uid": None if sender_uid in (None, "", "NONE") else sender_uid,
+        "receiver_uid": None if receiver_uid in (None, "", "NONE") else receiver_uid,
         "nonce": nonce,
         "signature": provided_sig.upper(),
     }
@@ -120,12 +120,19 @@ def generate_qr_label_png(pkg: dict[str, Any], receiver_name: str, sender_name: 
 
     x_text = 252
     desc = str(pkg.get("description") or "")[:40]
-    sender_uid = str(pkg.get("assigned_sender_uid") or "-")
-    receiver_uid = str(pkg.get("assigned_receiver_uid") or "-")
+    sender_uid = str(pkg.get("assigned_sender_uid") or "").strip() or "-"
+    raw_r_uid = str(pkg.get("assigned_receiver_uid") or "").strip()
+    has_receiver_uid = bool(raw_r_uid and raw_r_uid.upper() != "NONE")
+    receiver_uid = raw_r_uid if has_receiver_uid else "NONE"
+    dest_display = (
+        receiver_name[:28]
+        if has_receiver_uid and receiver_name.strip() and receiver_name.strip() != "Local Test"
+        else ("Unassigned / Cargo" if not has_receiver_uid else "Unregistered UID")
+    )
 
     draw.text((x_text, 62), desc, fill="#0F172A")
     draw.text((x_text, 84), f"Sender: {sender_name[:26]}  [UID: {sender_uid}]", fill="#475569")
-    draw.text((x_text, 104), f"Dest: {receiver_name[:28]}  [UID: {receiver_uid}]", fill="#0F172A")
+    draw.text((x_text, 104), f"Dest: {dest_display}  [UID: {receiver_uid}]", fill="#0F172A")
 
     dims = (
         f"{pkg['length_cm']}x{pkg['width_cm']}x{pkg['height_cm']} cm  |  "

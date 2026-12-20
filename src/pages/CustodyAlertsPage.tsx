@@ -53,6 +53,11 @@ export const CustodyAlertsPage: React.FC<CustodyAlertsPageProps> = ({
           d.type === 'unexpected_qr' ||
           d.type === 'invalid_signature',
       ).length,
+      rbacDenied: active.filter(
+        (d) =>
+          d.type === 'unauthorized_sender' ||
+          d.type === 'unauthorized_receiver',
+      ).length,
       duplicate: active.filter((d) => d.type === 'duplicate_scan').length,
     }
   }, [discrepancies])
@@ -125,9 +130,10 @@ export const CustodyAlertsPage: React.FC<CustodyAlertsPageProps> = ({
                 : 'All Custody Discrepancies Resolved'}
             </h2>
             <p className="mt-0.5 text-xs text-[#475569]">
-              Active breakdown: <span className="font-mono font-semibold">{counts.missing}</span> missing package ·{' '}
-              <span className="font-mono font-semibold">{counts.wrongStop}</span> wrong/tampered/unexpected scan ·{' '}
-              <span className="font-mono font-semibold">{counts.duplicate}</span> duplicate scan warning
+              Active breakdown: <span className="font-mono font-semibold">{counts.missing}</span> missing ·{' '}
+              <span className="font-mono font-semibold">{counts.wrongStop}</span> wrong/tampered/unexpected ·{' '}
+              <span className="font-mono font-semibold">{counts.rbacDenied}</span> unauthorized UID ·{' '}
+              <span className="font-mono font-semibold">{counts.duplicate}</span> duplicate warning
             </p>
           </div>
         </div>
@@ -329,7 +335,7 @@ export const CustodyAlertsPage: React.FC<CustodyAlertsPageProps> = ({
                 <input
                   id="custody-pkg-search"
                   type="search"
-                  placeholder="Select package (PKG-001..037)..."
+                  placeholder="Select or search package ID..."
                   value={pkgSearch}
                   onChange={(e) => setPkgSearch(e.target.value)}
                   className="w-full rounded-md border border-[#E2E8F0] bg-[#F8FAFC] py-1.5 pr-2.5 pl-8 text-xs text-[#0F172A]"
@@ -402,7 +408,9 @@ export const CustodyAlertsPage: React.FC<CustodyAlertsPageProps> = ({
                       ev.result === 'wrong_stop' ||
                       ev.result === 'unexpected' ||
                       ev.result === 'missing_flag' ||
-                      ev.result === 'invalid_signature'
+                      ev.result === 'invalid_signature' ||
+                      ev.result === 'unauthorized_sender' ||
+                      ev.result === 'unauthorized_receiver'
                     const isWarn = ev.result === 'duplicate'
                     return (
                       <li key={ev.id} className="relative">

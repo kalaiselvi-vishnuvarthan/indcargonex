@@ -241,24 +241,64 @@ def _format_hms(raw: Any) -> str:
     return _parse_iso_dt(raw).strftime("%H:%M:%S")
 
 
+def _resolve_party_names(
+    row: dict[str, Any],
+    users_by_id: dict[str, dict[str, Any]],
+) -> tuple[str, str, str | None, str | None]:
+    users_by_uid = {
+        str(u["uid"]): u for u in users_by_id.values() if u.get("uid")
+    }
+    sender = users_by_id.get(row["sender_id"])
+    raw_s_uid = str(row.get("assigned_sender_uid") or "").strip()
+    if raw_s_uid.upper() == "NONE":
+        raw_s_uid = ""
+    raw_r_uid = str(row.get("assigned_receiver_uid") or "").strip()
+    if raw_r_uid.upper() == "NONE":
+        raw_r_uid = ""
+
+    assigned_s_uid = raw_s_uid or (
+        str(sender.get("uid")) if sender and sender.get("uid") else None
+    )
+    assigned_r_uid = raw_r_uid or None
+
+    if raw_s_uid:
+        sender_name = (
+            users_by_uid[raw_s_uid]["organization"]
+            if raw_s_uid in users_by_uid
+            else "Unregistered UID"
+        )
+    else:
+        sender_name = sender["organization"] if sender else row["sender_id"]
+
+    if not raw_r_uid:
+        receiver_name = "Unassigned / Cargo"
+    elif raw_r_uid in users_by_uid:
+        receiver_name = users_by_uid[raw_r_uid]["organization"]
+    else:
+        receiver_name = "Unregistered UID"
+
+    return sender_name, receiver_name, assigned_s_uid, assigned_r_uid
+
+
 def _row_to_package_out(
     row: dict[str, Any],
     users_by_id: dict[str, dict[str, Any]],
     latest_scan_map: dict[str, str] | None = None,
 ) -> PackageOut:
-    sender = users_by_id.get(row["sender_id"])
-    receiver = users_by_id.get(row["receiver_id"])
+    sender_name, receiver_name, assigned_s_uid, assigned_r_uid = _resolve_party_names(
+        row, users_by_id
+    )
     stop_raw = max(1, int(row["stop_number"] or 1))
     return PackageOut(
         id=row["id"],
         shipment_id=row["shipment_id"],
         qr_token=row.get("qr_token"),
         sender_id=row["sender_id"],
-        sender_name=sender["organization"] if sender else row["sender_id"],
+        sender_name=sender_name,
         receiver_id=row["receiver_id"],
-        receiver_name=receiver["organization"] if receiver else row["receiver_id"],
-        assigned_sender_uid=row.get("assigned_sender_uid") or (sender.get("uid") if sender else None),
-        assigned_receiver_uid=row.get("assigned_receiver_uid") or (receiver.get("uid") if receiver else None),
+        receiver_name=receiver_name,
+        assigned_sender_uid=assigned_s_uid,
+        assigned_receiver_uid=assigned_r_uid,
         stop_number=stop_raw,
         description=row["description"],
         length_cm=float(row["length_cm"]),
@@ -354,8 +394,12 @@ def _build_discrepancy_items(
             continue
         pkg = pkg_map.get(ev["package_id"])
         actor = users_by_id.get(ev["user_id"])
-        sender = users_by_id.get(pkg["sender_id"]) if pkg else None
-        receiver = users_by_id.get(pkg["receiver_id"]) if pkg else None
+        if pkg:
+            disc_sender_name, disc_receiver_name, _, _ = _resolve_party_names(
+                pkg, users_by_id
+            )
+        else:
+            disc_sender_name, disc_receiver_name = "Unknown Origin", "Unassigned / Cargo"
         rev_status = str(ev.get("review_status") or "open")
         if rev_status not in ("open", "under_review", "resolved"):
             rev_status = "open"
@@ -383,8 +427,8 @@ def _build_discrepancy_items(
                 qr_token=(pkg.get("qr_token") if pkg else None) or ev["package_id"],
                 title=title_map[st],
                 description=ev.get("note") or "",
-                sender_name=sender["organization"] if sender else "Unknown Origin",
-                receiver_name=receiver["organization"] if receiver else "Unassigned",
+                sender_name=disc_sender_name,
+                receiver_name=disc_receiver_name,
                 expected_stop=expected_stop_raw,  # type: ignore[arg-type]
                 actual_checkpoint=ev["checkpoint"],
                 reported_at=_format_ts(ev["timestamp"]),
@@ -793,10 +837,10 @@ def create_shipment(
     users_by_uid = _load_users_by_uid_map()
     s_uid = payload.assigned_sender_uid.strip() if payload.assigned_sender_uid else None
     r_uid = payload.assigned_receiver_uid.strip() if payload.assigned_receiver_uid else None
-    if s_uid and (not is_valid_10_digit_uid(s_uid) or s_uid not in users_by_uid):
-        raise HTTPException(status_code=400, detail=f"Assigned Sender UID '{s_uid}' is invalid or not registered.")
-    if r_uid and (not is_valid_10_digit_uid(r_uid) or r_uid not in users_by_uid):
-        raise HTTPException(status_code=400, detail=f"Assigned Receiver UID '{r_uid}' is invalid or not registered.")
+    if s_uid and not is_valid_10_digit_uid(s_uid):
+        raise HTTPException(status_code=400, detail=f"Assigned Sender UID '{s_uid}' must be a valid 10-digit UID.")
+    if r_uid and not is_valid_10_digit_uid(r_uid):
+        raise HTTPException(status_code=400, detail=f"Assigned Receiver UID '{r_uid}' must be a valid 10-digit UID.")
 
     total_stops = max(1, payload.total_stops, len(payload.stops_config))
     raw_cfg = [
@@ -808,10 +852,10 @@ def create_shipment(
         for s in payload.stops_config
     ]
     for s in raw_cfg:
-        if s.receiver_uid and (not is_valid_10_digit_uid(s.receiver_uid) or s.receiver_uid not in users_by_uid):
+        if s.receiver_uid and not is_valid_10_digit_uid(s.receiver_uid):
             raise HTTPException(
                 status_code=400,
-                detail=f"Stop {s.stop_number} Receiver UID '{s.receiver_uid}' is invalid or not registered.",
+                detail=f"Stop {s.stop_number} Receiver UID '{s.receiver_uid}' must be a valid 10-digit UID.",
             )
     stops_cfg = _parse_stops_config(json.dumps([c.model_dump() for c in raw_cfg]), total_stops)
 
@@ -872,12 +916,11 @@ def update_shipment_stops(
     if not shipment:
         raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
 
-    users_by_uid = _load_users_by_uid_map()
     for s in payload.stops_config:
-        if s.receiver_uid and (not is_valid_10_digit_uid(s.receiver_uid) or s.receiver_uid not in users_by_uid):
+        if s.receiver_uid and not is_valid_10_digit_uid(s.receiver_uid):
             raise HTTPException(
                 status_code=400,
-                detail=f"Stop {s.stop_number} Receiver UID '{s.receiver_uid}' is invalid or not registered.",
+                detail=f"Stop {s.stop_number} Receiver UID '{s.receiver_uid}' must be a valid 10-digit UID.",
             )
 
     total_stops = max(1, payload.total_stops)
@@ -1109,10 +1152,10 @@ def bulk_create_packages(
 
         if row_receiver_uid and row_receiver_uid in users_by_uid:
             receiver_id = users_by_uid[row_receiver_uid]["id"]
-            assigned_r_uid = row_receiver_uid
+            assigned_r_uid: str | None = row_receiver_uid
         else:
             receiver_id = current_user["id"]
-            assigned_r_uid = row_receiver_uid or ""
+            assigned_r_uid = row_receiver_uid or None
 
         for _ in range(row.quantity):
             pkg_id = f"PKG-{next_idx:03d}"
@@ -1444,10 +1487,11 @@ def finalize_shipment_alignment(
         )
         pkg_r_uid = (
             override_r_uid
-            or pkg.get("assigned_receiver_uid")
-            or str(users_by_id.get(pkg["receiver_id"], {}).get("uid") or "")
-            or str(shipment.get("assigned_receiver_uid") or "")
+            or str(pkg.get("assigned_receiver_uid") or "").strip()
+            or str(shipment.get("assigned_receiver_uid") or "").strip()
         )
+        if pkg_r_uid.upper() == "NONE":
+            pkg_r_uid = ""
         pkg_sender_id = users_by_uid[pkg_s_uid]["id"] if pkg_s_uid in users_by_uid else pkg["sender_id"]
         pkg_receiver_id = users_by_uid[pkg_r_uid]["id"] if pkg_r_uid in users_by_uid else pkg["receiver_id"]
 
@@ -1456,8 +1500,8 @@ def finalize_shipment_alignment(
                 shipment_id,
                 pkg["id"],
                 int(pkg["stop_number"]),
-                sender_uid=pkg_s_uid,
-                receiver_uid=pkg_r_uid,
+                sender_uid=pkg_s_uid or "0000000000",
+                receiver_uid=pkg_r_uid or None,
             )
             qr_generated_count += 1
         else:
@@ -1538,16 +1582,7 @@ def download_package_qr_label(package_id: str) -> Response:
         )
 
     users_by_id = _load_users_map()
-    sender_name = (
-        users_by_id[pkg["sender_id"]]["organization"]
-        if pkg["sender_id"] in users_by_id
-        else pkg["sender_id"]
-    )
-    receiver_name = (
-        users_by_id[pkg["receiver_id"]]["organization"]
-        if pkg["receiver_id"] in users_by_id
-        else pkg["receiver_id"]
-    )
+    sender_name, receiver_name, _, _ = _resolve_party_names(pkg, users_by_id)
     png_bytes = generate_qr_label_png(pkg, receiver_name=receiver_name, sender_name=sender_name)
     return Response(
         content=png_bytes,
@@ -1694,9 +1729,10 @@ def verify_signed_qr_scan(
     pkg_receiver_uid = str(
         pkg.get("assigned_receiver_uid")
         or (claims.get("receiver_uid") if claims else None)
-        or users_by_id.get(pkg["receiver_id"], {}).get("uid")
         or ""
-    )
+    ).strip()
+    if pkg_receiver_uid.upper() == "NONE":
+        pkg_receiver_uid = ""
 
     if cp_norm in ("depart", "collected", "collection"):
         if not (current_user.get("id") == GUEST_USER_ID and not pkg_sender_uid):
@@ -1709,14 +1745,14 @@ def verify_signed_qr_scan(
                 raise HTTPException(status_code=403, detail=deny_note)
 
     if cp_norm in ("delivered", "received"):
-        if not (current_user.get("id") == GUEST_USER_ID and not pkg_receiver_uid):
-            if not pkg_receiver_uid or actor_uid != pkg_receiver_uid:
-                deny_note = (
-                    f"Receive scan denied: assigned to Receiver UID {pkg_receiver_uid}, "
-                    f"but scanned by UID {actor_uid}"
-                )
-                _insert_scan_event(pkg["id"], "unauthorized_receiver", "open", deny_note)
-                raise HTTPException(status_code=403, detail=deny_note)
+        # When Receiver UID is left blank/optional (cargo/warehouse delivery), allow authorized user verification cleanly.
+        if pkg_receiver_uid and actor_uid != pkg_receiver_uid:
+            deny_note = (
+                f"Receive scan denied: assigned to Receiver UID {pkg_receiver_uid}, "
+                f"but scanned by UID {actor_uid}"
+            )
+            _insert_scan_event(pkg["id"], "unauthorized_receiver", "open", deny_note)
+            raise HTTPException(status_code=403, detail=deny_note)
 
     # 5. Check stop / receiver mismatch
     if payload.simulation_kind == "wrong_stop" or int(claims["stop_number"]) != int(pkg["stop_number"]):

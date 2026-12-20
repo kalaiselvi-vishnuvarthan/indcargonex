@@ -191,7 +191,7 @@ def _invoke_gemini_structured(
 ) -> CargoParseResponse:
     client = _get_client()
     candidate_models = list(
-        dict.fromkeys([GEMINI_MODEL, "gemini-2.5-flash", "gemini-2.5-flash-lite"])
+        dict.fromkeys([GEMINI_MODEL, "gemini-3.5-flash-lite", "gemini-3.5-flash"])
     )
     response = None
     last_exc: Exception | None = None

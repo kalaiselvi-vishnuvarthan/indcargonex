@@ -487,14 +487,14 @@ export const Container3DViewer: React.FC<Container3DViewerProps> = ({
               <Edges color="#334155" threshold={15} />
             </mesh>
 
-            {/* Floating Cab & Rear Door Html Labels */}
-            <Html position={[0, 0.14, -V_L / 2 - 0.22]} center distanceFactor={8}>
-              <div className="pointer-events-none rounded border border-[#FED7AA] bg-[#FFF7ED]/95 px-2 py-0.5 font-mono text-[10px] font-semibold whitespace-nowrap text-[#C2410C]">
+            {/* Floating Cab & Rear Door Html Labels (positioned below container floor edge so boxes stay clear) */}
+            <Html position={[0, -0.1, -V_L / 2 - 0.34]} center distanceFactor={6}>
+              <div className="pointer-events-none rounded border border-[#FED7AA] bg-[#FFF7ED]/95 px-1.5 py-0.5 font-mono text-[9px] font-semibold whitespace-nowrap text-[#C2410C]">
                 CAB · Front (Stop {maxStop})
               </div>
             </Html>
-            <Html position={[0, 0.14, V_L / 2 + 0.22]} center distanceFactor={8}>
-              <div className="pointer-events-none rounded border border-[#BFDBFE] bg-[#EFF6FF]/95 px-2 py-0.5 font-mono text-[10px] font-semibold whitespace-nowrap text-[#1D4ED8]">
+            <Html position={[0, -0.1, V_L / 2 + 0.34]} center distanceFactor={6}>
+              <div className="pointer-events-none rounded border border-[#BFDBFE] bg-[#EFF6FF]/95 px-1.5 py-0.5 font-mono text-[9px] font-semibold whitespace-nowrap text-[#1D4ED8]">
                 REAR DOOR · Unload First (Stop 1)
               </div>
             </Html>

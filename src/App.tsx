@@ -3,6 +3,7 @@ import { CheckCircle2, Info, X } from 'lucide-react'
 import { Header } from './components/layout/Header'
 import { Sidebar } from './components/layout/Sidebar'
 import { AuthModal } from './components/ui/AuthModal'
+import { ErrorBoundary } from './components/ui/ErrorBoundary'
 import { NewShipmentModal } from './components/ui/NewShipmentModal'
 import { PackageDetailDrawer } from './components/ui/PackageDetailDrawer'
 import { VEHICLE_PRESETS } from './data/mockData'
@@ -18,6 +19,7 @@ import {
   bulkCreatePackages,
   checkBackendHealth,
   createShipmentApi,
+  deletePackageApi,
   fetchCurrentUserApi,
   fetchCustodyApi,
   fetchShipmentDetail,
@@ -93,6 +95,7 @@ export function App() {
     geminiConfigured: false,
     checked: false,
   })
+  const [isInitialLoading, setIsInitialLoading] = useState(true)
   const [toast, setToast] = useState<{
     id: number
     message: string
@@ -182,7 +185,10 @@ export function App() {
           }
         }
       } finally {
-        if (!cancelled) setAuthChecked(true)
+        if (!cancelled) {
+          setAuthChecked(true)
+          setIsInitialLoading(false)
+        }
       }
     }
     void init()
@@ -403,6 +409,20 @@ export function App() {
     }
   }
 
+  const handleDeleteSavedPackage = async (packageId: string) => {
+    if (!activeShipment) return
+    try {
+      await deletePackageApi(packageId)
+      await syncShipmentFromBackend(activeShipment.id)
+      showToast(`Removed saved package ${packageId}`, 'info')
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : `Failed to delete ${packageId}`,
+        'info',
+      )
+    }
+  }
+
   const handleFinalizeAlignment = async (
     validDraftRows: CargoDraftRow[],
     livePlacement: PlacementResult,
@@ -615,9 +635,14 @@ export function App() {
         />
 
         <main className="flex-1 overflow-y-auto">
+          <ErrorBoundary
+            key={activeScreen}
+            fallbackTitle="This view encountered an unexpected error"
+          >
           {activeScreen === 'overview' && (
             <OverviewPage
               hasShipment={hasShipment}
+              isInitialLoading={isInitialLoading}
               packages={packages}
               scanEvents={scanEvents}
               discrepancies={discrepancies}
@@ -655,6 +680,7 @@ export function App() {
               onOpenNewShipment={() => setNewShipmentOpen(true)}
               onUpdateStops={handleUpdateStops}
               onSaveDraftOnly={handleSaveDraftOnly}
+              onDeleteSavedPackage={handleDeleteSavedPackage}
               onFinalizeAlignment={handleFinalizeAlignment}
               onUnlockAlignment={handleUnlockAlignment}
               onNavigate={setActiveScreen}
@@ -663,17 +689,19 @@ export function App() {
           )}
 
           {activeScreen === 'qr-verification' && (
-            <QrVerificationPage
-              hasShipment={hasShipment}
-              packages={packages}
-              scanEvents={scanEvents}
-              authUser={authUser}
-              alignmentLocked={activeShipment?.alignmentLocked ?? false}
-              backendHealth={backendHealth}
-              onNavigate={setActiveScreen}
-              onVerifyToken={handleVerifyToken}
-              onSelectPackage={(pkg) => setSelectedDrawerPkgId(pkg.id)}
-            />
+            <ErrorBoundary fallbackTitle="QR Verification Console encountered an error">
+              <QrVerificationPage
+                hasShipment={hasShipment}
+                packages={packages}
+                scanEvents={scanEvents}
+                authUser={authUser}
+                alignmentLocked={activeShipment?.alignmentLocked ?? false}
+                backendHealth={backendHealth}
+                onNavigate={setActiveScreen}
+                onVerifyToken={handleVerifyToken}
+                onSelectPackage={(pkg) => setSelectedDrawerPkgId(pkg.id)}
+              />
+            </ErrorBoundary>
           )}
 
           {activeScreen === 'custody-alerts' && (
@@ -704,6 +732,7 @@ export function App() {
               onNavigate={setActiveScreen}
             />
           )}
+          </ErrorBoundary>
         </main>
       </div>
 

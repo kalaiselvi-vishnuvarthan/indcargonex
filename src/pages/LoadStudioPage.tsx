@@ -68,6 +68,7 @@ interface LoadStudioPageProps {
   onOpenNewShipment: () => void
   onUpdateStops: (totalStops: number, stopsConfig: StopConfig[]) => Promise<void>
   onSaveDraftOnly: (validRows: CargoDraftRow[]) => Promise<void>
+  onDeleteSavedPackage: (packageId: string) => Promise<void>
   onFinalizeAlignment: (
     validDraftRows: CargoDraftRow[],
     livePlacement: PlacementResult,
@@ -112,6 +113,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
   onOpenNewShipment,
   onUpdateStops,
   onSaveDraftOnly,
+  onDeleteSavedPackage,
   onFinalizeAlignment,
   onUnlockAlignment,
   onNavigate,
@@ -146,7 +148,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
 
   useEffect(() => {
     const clean = senderUidInput.trim()
-    if (!/^[1-9]\d{9}$/.test(clean) || !backendHealth.connected) {
+    if (!/^(0{10}|[1-9]\d{9})$/.test(clean) || !backendHealth.connected) {
       return
     }
     let cancelled = false
@@ -172,7 +174,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
 
   useEffect(() => {
     const clean = receiverUidInput.trim()
-    if (!/^[1-9]\d{9}$/.test(clean) || !backendHealth.connected) {
+    if (!/^(0{10}|[1-9]\d{9})$/.test(clean) || !backendHealth.connected) {
       return
     }
     let cancelled = false
@@ -199,26 +201,48 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
   const senderLookup = useMemo(() => {
     const clean = senderUidInput.trim()
     if (!clean) return { status: 'idle' as const }
-    if (!/^[1-9]\d{9}$/.test(clean)) {
-      return { status: 'err' as const, msg: 'Enter 10 digits (first digit 1-9)' }
+    if (!/^(0{10}|[1-9]\d{9})$/.test(clean)) {
+      return { status: 'err' as const, msg: 'Enter 10 numeric digits' }
+    }
+    if (clean === '0000000000') {
+      return {
+        status: 'ok' as const,
+        user: {
+          uid: '0000000000',
+          name: authUser?.name || 'Guest User',
+          organization: authUser?.organization || 'Local Test',
+          role: authUser?.role || 'warehouse',
+        },
+      }
     }
     if (senderLookupRaw && senderLookupRaw.uid === clean) {
       return senderLookupRaw
     }
     return { status: 'idle' as const }
-  }, [senderUidInput, senderLookupRaw])
+  }, [senderUidInput, senderLookupRaw, authUser])
 
   const receiverLookup = useMemo(() => {
     const clean = receiverUidInput.trim()
     if (!clean) return { status: 'idle' as const }
-    if (!/^[1-9]\d{9}$/.test(clean)) {
-      return { status: 'err' as const, msg: 'Enter 10 digits (first digit 1-9)' }
+    if (!/^(0{10}|[1-9]\d{9})$/.test(clean)) {
+      return { status: 'err' as const, msg: 'Enter 10 numeric digits (or leave blank)' }
+    }
+    if (clean === '0000000000') {
+      return {
+        status: 'ok' as const,
+        user: {
+          uid: '0000000000',
+          name: authUser?.name || 'Guest User',
+          organization: authUser?.organization || 'Local Test',
+          role: authUser?.role || 'warehouse',
+        },
+      }
     }
     if (receiverLookupRaw && receiverLookupRaw.uid === clean) {
       return receiverLookupRaw
     }
     return { status: 'idle' as const }
-  }, [receiverUidInput, receiverLookupRaw])
+  }, [receiverUidInput, receiverLookupRaw, authUser])
   // Left Panel: Cargo Input state
   const [mode, setMode] = useState<InputMode>('ai')
   const [nlText, setNlText] = useState('')
@@ -768,8 +792,13 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
   const handleManualAdd = (e: React.FormEvent) => {
     e.preventDefault()
     if (!mDesc.trim()) return
-    const resolvedSenderUid =
-      senderLookup.status === 'ok' ? senderUidInput.trim() : undefined
+    const valid10 = /^(0{10}|[1-9]\d{9})$/
+    const resolvedSenderUid = valid10.test(senderUidInput.trim())
+      ? senderUidInput.trim()
+      : undefined
+    const resolvedReceiverUid = valid10.test(receiverUidInput.trim())
+      ? receiverUidInput.trim()
+      : undefined
     const row: CargoDraftRow = {
       tempId: `MAN-${Date.now()}`,
       description: mDesc.trim(),
@@ -781,8 +810,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
       stopNumber: mStop,
       senderId: resolvedSenderUid || authUser?.uid || 'USER',
       assignedSenderUid: resolvedSenderUid,
-      assignedReceiverUid:
-        receiverLookup.status === 'ok' ? receiverUidInput.trim() : undefined,
+      assignedReceiverUid: resolvedReceiverUid,
       fragile: mFragile,
       keepUpright: mUpright,
       stackable: mStackable,
@@ -1256,11 +1284,11 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
                     prev.map((r) => ({
                       ...r,
                       assignedSenderUid:
-                        /^[1-9]\d{9}$/.test(senderUidInput.trim())
+                        /^(0{10}|[1-9]\d{9})$/.test(senderUidInput.trim())
                           ? senderUidInput.trim()
                           : r.assignedSenderUid,
                       assignedReceiverUid:
-                        /^[1-9]\d{9}$/.test(receiverUidInput.trim())
+                        /^(0{10}|[1-9]\d{9})$/.test(receiverUidInput.trim())
                           ? receiverUidInput.trim()
                           : r.assignedReceiverUid,
                     })),
@@ -1324,7 +1352,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
                   htmlFor="studio-receiver-uid"
                   className="block text-[11px] font-medium text-[#475569]"
                 >
-                  Assign Receiver UID (Delivered Scan)
+                  Receiver UID (Optional)
                 </label>
                 {authUser?.uid && (
                   <button
@@ -1340,7 +1368,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
                 id="studio-receiver-uid"
                 type="text"
                 maxLength={10}
-                placeholder="10-digit numeric UID"
+                placeholder="Receiver UID (Optional)"
                 value={receiverUidInput}
                 onChange={(e) =>
                   setReceiverUidInput(e.target.value.replace(/\D/g, '').slice(0, 10))
@@ -1356,8 +1384,16 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
                 </div>
               )}
               {receiverLookup.status === 'err' && (
-                <div className="mt-1 text-[10px] font-medium text-[#B91C1C]">
-                  {receiverLookup.msg}
+                <div
+                  className={`mt-1 text-[10px] font-medium ${
+                    /^(0{10}|[1-9]\d{9})$/.test(receiverUidInput.trim())
+                      ? 'text-[#B45309]'
+                      : 'text-[#B91C1C]'
+                  }`}
+                >
+                  {/^(0{10}|[1-9]\d{9})$/.test(receiverUidInput.trim())
+                    ? 'Unregistered 10-digit UID (allowed — prints as Unregistered UID)'
+                    : receiverLookup.msg}
                 </div>
               )}
             </div>
@@ -1439,8 +1475,8 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
                 <input
                   type="text"
                   maxLength={10}
-                  aria-label={`Stop ${stopCfg.stopNumber} receiver UID`}
-                  placeholder="Receiver UID"
+                  aria-label={`Stop ${stopCfg.stopNumber} receiver UID (optional)`}
+                  placeholder="Receiver UID (Optional)"
                   value={stopCfg.receiverUid || ''}
                   onChange={(e) =>
                     updateLocalStopField(stopCfg.stopNumber, 'receiverUid', e.target.value)
@@ -1696,7 +1732,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {draftRows.length === 0 ? (
+                {packages.length === 0 && draftRows.length === 0 ? (
                   <tr>
                     <td
                       colSpan={9}
@@ -1706,7 +1742,64 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  draftRows.map((row) => {
+                  <>
+                  {packages.map((pkg) => (
+                    <tr key={pkg.id} className="bg-[#ECFDF5]/25 hover:bg-[#F8FAFC]">
+                      <td className="px-2.5 py-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded border border-[#A7F3D0] bg-[#ECFDF5] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#047857]">
+                            SAVED
+                          </span>
+                          <span className="font-mono text-[10px] font-semibold text-[#64748B]">
+                            {pkg.id}
+                          </span>
+                          <span className="truncate text-xs font-medium text-[#0F172A]">
+                            {pkg.description}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-1.5 py-2 font-mono text-xs text-[#475569] tabular-nums">
+                        1
+                      </td>
+                      <td className="px-1.5 py-2 font-mono text-xs text-[#0F172A] tabular-nums">
+                        {pkg.lengthCm}
+                      </td>
+                      <td className="px-1.5 py-2 font-mono text-xs text-[#0F172A] tabular-nums">
+                        {pkg.widthCm}
+                      </td>
+                      <td className="px-1.5 py-2 font-mono text-xs text-[#0F172A] tabular-nums">
+                        {pkg.heightCm}
+                      </td>
+                      <td className="px-1.5 py-2 font-mono text-xs text-[#0F172A] tabular-nums">
+                        {pkg.weightKg}
+                      </td>
+                      <td className="px-1.5 py-2 font-mono text-xs text-[#0F172A]">
+                        Stop {pkg.stopNumber}
+                      </td>
+                      <td className="px-1.5 py-2 text-center font-mono text-[10px] text-[#64748B]">
+                        {[
+                          pkg.fragile ? 'F' : null,
+                          pkg.keepUpright ? 'U' : null,
+                          pkg.stackable ? 'S' : null,
+                        ]
+                          .filter(Boolean)
+                          .join('·') || '—'}
+                      </td>
+                      <td className="px-1.5 py-2 text-right">
+                        {!alignmentLocked && (
+                          <button
+                            type="button"
+                            onClick={() => void onDeleteSavedPackage(pkg.id)}
+                            aria-label={`Delete saved ${pkg.id}`}
+                            className="rounded p-1 text-[#94A3B8] hover:bg-[#FEF2F2] hover:text-[#EF4444]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {draftRows.map((row) => {
                     const missingSet = new Set(row.missingFields ?? [])
                     const invalidCls = 'border-[#EF4444] bg-[#FEF2F2] text-[#B91C1C]'
                     const validCls = 'border-[#E2E8F0] bg-white text-[#0F172A]'
@@ -1876,7 +1969,8 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
                         </td>
                       </tr>
                     )
-                  })
+                  })}
+                  </>
                 )}
               </tbody>
             </table>

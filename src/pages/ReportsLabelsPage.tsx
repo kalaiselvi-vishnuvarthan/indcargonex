@@ -345,9 +345,24 @@ export const ReportsLabelsPage: React.FC<ReportsLabelsPageProps> = ({
                 />
 
                 <div className="mt-2 flex items-center justify-between gap-2 font-mono text-[10px] text-[#475569] tabular-nums">
-                  <span>Sender UID: <strong className="text-[#0F172A]">{pkg.assignedSenderUid || '—'}</strong></span>
-                  <span>Receiver UID: <strong className="text-[#0F172A]">{pkg.assignedReceiverUid || '—'}</strong></span>
+                  <span>
+                    Sender UID:{' '}
+                    <strong className="text-[#0F172A]">
+                      {pkg.assignedSenderUid || '—'}
+                    </strong>
+                  </span>
+                  <span>
+                    Receiver UID:{' '}
+                    <strong className="text-[#0F172A]">
+                      {pkg.assignedReceiverUid || 'Unassigned / Cargo'}
+                    </strong>
+                  </span>
                 </div>
+                {pkg.receiverName === 'Unregistered UID' && pkg.assignedReceiverUid && (
+                  <div className="mt-0.5 text-[10px] font-medium text-[#B45309]">
+                    Receiver: Unregistered UID ({pkg.assignedReceiverUid})
+                  </div>
+                )}
 
                 <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-[#64748B]">
                   <span className="truncate font-mono">{pkg.qrToken}</span>
@@ -394,7 +409,11 @@ export const ReportsLabelsPage: React.FC<ReportsLabelsPageProps> = ({
           </h1>
           <p className="mt-0.5 text-xs text-[#64748B]">
             {activeVehicle.name} ({activeVehicle.lengthCm}×{activeVehicle.widthCm}×
-            {activeVehicle.heightCm} cm · {shipment.vehiclePlate})
+            {activeVehicle.heightCm} cm
+            {shipment.vehiclePlate && shipment.vehiclePlate !== activeVehicle.name
+              ? ` · ${shipment.vehiclePlate}`
+              : ''}
+            )
           </p>
         </div>
         <div className="grid grid-cols-4 gap-3">
@@ -473,7 +492,11 @@ export const ReportsLabelsPage: React.FC<ReportsLabelsPageProps> = ({
             </h1>
             <p className="text-xs text-[#64748B]">
               {activeVehicle.name} ({activeVehicle.lengthCm}×{activeVehicle.widthCm}×
-              {activeVehicle.heightCm} cm · {shipment.vehiclePlate})
+              {activeVehicle.heightCm} cm
+              {shipment.vehiclePlate && shipment.vehiclePlate !== activeVehicle.name
+                ? ` · ${shipment.vehiclePlate}`
+                : ''}
+              )
             </p>
           </div>
           <button

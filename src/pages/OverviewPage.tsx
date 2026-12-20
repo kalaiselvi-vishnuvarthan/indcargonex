@@ -5,6 +5,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  Loader2,
   Package,
   PackagePlus,
   Plus,
@@ -29,6 +30,7 @@ import type {
 
 interface OverviewPageProps {
   hasShipment: boolean
+  isInitialLoading?: boolean
   packages: CargoPackage[]
   scanEvents: ScanEvent[]
   discrepancies: DiscrepancyAlert[]
@@ -49,6 +51,7 @@ type SortKey = 'id' | 'description' | 'senderName' | 'stopNumber' | 'weightKg' |
 
 export const OverviewPage: React.FC<OverviewPageProps> = ({
   hasShipment,
+  isInitialLoading = false,
   packages,
   scanEvents,
   discrepancies,
@@ -320,6 +323,19 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       </section>
 
       {!hasShipment ? (
+        isInitialLoading ? (
+          <section className="rounded-lg border border-[#E2E8F0] bg-white p-10 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]">
+              <Loader2 className="h-5 w-5 animate-spin text-[#0F172A]" strokeWidth={1.75} />
+            </div>
+            <h2 className="mt-4 text-sm font-semibold text-[#0F172A]">
+              Loading shipments from Turso...
+            </h2>
+            <p className="mx-auto mt-1 max-w-md text-xs text-[#64748B]">
+              Syncing manifests, 3D container layouts, and custody timelines.
+            </p>
+          </section>
+        ) : (
         <section className="rounded-lg border border-dashed border-[#CBD5E1] bg-white p-10 text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]">
             <Truck className="h-6 w-6 text-[#64748B]" strokeWidth={1.75} />
@@ -339,6 +355,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <span>New Shipment</span>
           </button>
         </section>
+        )
       ) : (
       /* Main Grid: 8 cols left / 4 cols right */
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">

@@ -268,8 +268,8 @@ export const NewShipmentModal: React.FC<NewShipmentModalProps> = ({
                     <input
                       type="text"
                       maxLength={10}
-                      aria-label={`Stop ${row.stopNumber} receiver UID`}
-                      placeholder="Receiver UID (opt)"
+                      aria-label={`Stop ${row.stopNumber} receiver UID (optional)`}
+                      placeholder="Receiver UID (Optional)"
                       value={row.receiverUid || ''}
                       onChange={(e) =>
                         updateStopRow(row.stopNumber, 'receiverUid', e.target.value)

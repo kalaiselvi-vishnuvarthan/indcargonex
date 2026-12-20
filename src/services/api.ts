@@ -742,6 +742,13 @@ export async function downloadShipmentCsvApi(
   URL.revokeObjectURL(url)
 }
 
+export async function deletePackageApi(packageId: string): Promise<void> {
+  await requestJson<{ deleted?: string }>(
+    `/api/packages/${encodeURIComponent(packageId)}`,
+    { method: 'DELETE' },
+  )
+}
+
 export function getPackageQrPngUrl(packageId: string): string {
   return `${API_BASE_URL}/api/packages/${encodeURIComponent(packageId)}/qr`
 }
@@ -783,74 +790,81 @@ export function mapApiShipmentSummary(s: ApiShipmentSummary): ShipmentSummary {
 }
 
 export function mapApiPackageToCargo(p: ApiPackageOut): CargoPackage {
+  const stopNum = Math.max(1, Number(p?.stop_number ?? 1) || 1)
   return {
-    id: p.id,
-    qrToken: p.qr_token,
-    senderId: p.sender_id,
-    senderName: p.sender_name,
-    receiverId: p.receiver_id,
-    receiverName: p.receiver_name,
-    assignedSenderUid: p.assigned_sender_uid ?? null,
-    assignedReceiverUid: p.assigned_receiver_uid ?? null,
-    stopNumber: p.stop_number,
-    description: p.description,
-    lengthCm: p.length_cm,
-    widthCm: p.width_cm,
-    heightCm: p.height_cm,
-    weightKg: p.weight_kg,
-    fragile: p.fragile,
-    keepUpright: p.keep_upright,
-    stackable: p.stackable,
-    status: p.status,
-    loadStep: p.load_step ?? 1,
-    isPlaced: p.load_step !== null,
+    id: String(p?.id ?? ''),
+    qrToken: p?.qr_token ?? null,
+    senderId: String(p?.sender_id ?? ''),
+    senderName: String(p?.sender_name ?? 'Origin Shipper'),
+    receiverId: String(p?.receiver_id ?? ''),
+    receiverName: String(p?.receiver_name ?? 'Unassigned / Cargo'),
+    assignedSenderUid: p?.assigned_sender_uid ?? null,
+    assignedReceiverUid: p?.assigned_receiver_uid ?? null,
+    stopNumber: stopNum,
+    description: String(p?.description ?? 'Cargo Package'),
+    lengthCm: Number(p?.length_cm ?? 0) || 0,
+    widthCm: Number(p?.width_cm ?? 0) || 0,
+    heightCm: Number(p?.height_cm ?? 0) || 0,
+    weightKg: Number(p?.weight_kg ?? 0) || 0,
+    fragile: Boolean(p?.fragile),
+    keepUpright: Boolean(p?.keep_upright),
+    stackable: p?.stackable !== undefined ? Boolean(p.stackable) : true,
+    status: p?.status ?? 'expected',
+    loadStep: p?.load_step ?? 1,
+    isPlaced: p?.load_step !== null && p?.load_step !== undefined,
     rotatedDims:
-      p.rot_w > 0 && p.rot_h > 0 && p.rot_l > 0
+      Number(p?.rot_w ?? 0) > 0 &&
+      Number(p?.rot_h ?? 0) > 0 &&
+      Number(p?.rot_l ?? 0) > 0
         ? { w: p.rot_w, h: p.rot_h, l: p.rot_l }
         : undefined,
-    coordinates: { x: p.pos_x, y: p.pos_y, z: p.pos_z },
-    lastScannedAt: p.last_scanned_at ?? undefined,
+    coordinates: {
+      x: Number(p?.pos_x ?? 0) || 0,
+      y: Number(p?.pos_y ?? 0) || 0,
+      z: Number(p?.pos_z ?? 0) || 0,
+    },
+    lastScannedAt: p?.last_scanned_at ?? undefined,
   }
 }
 
 export function mapApiScanEvent(ev: ApiScanEventOut): ScanEvent {
   const validRole = (
-    ['Sender', 'Warehouse', 'Transporter', 'Receiver'].includes(ev.actor_role)
+    ['Sender', 'Warehouse', 'Transporter', 'Receiver'].includes(ev?.actor_role ?? '')
       ? ev.actor_role
       : 'Warehouse'
   ) as ScanEvent['actorRole']
   return {
-    id: ev.id,
-    packageId: ev.package_id,
-    qrToken: ev.qr_token,
-    timestamp: ev.timestamp,
-    checkpoint: ev.checkpoint,
-    actorName: ev.actor_name,
+    id: String(ev?.id ?? ''),
+    packageId: String(ev?.package_id ?? ''),
+    qrToken: String(ev?.qr_token ?? ev?.package_id ?? ''),
+    timestamp: String(ev?.timestamp ?? ''),
+    checkpoint: (ev?.checkpoint ?? 'loaded') as CheckpointStage,
+    actorName: String(ev?.actor_name ?? 'Operator'),
     actorRole: validRole,
-    location: ev.location,
-    result: ev.status,
-    reviewStatus: ev.review_status,
-    note: ev.note,
+    location: String(ev?.location ?? 'Hub'),
+    result: ev?.status ?? 'verified',
+    reviewStatus: ev?.review_status,
+    note: String(ev?.note ?? ''),
   }
 }
 
 export function mapApiDiscrepancy(d: ApiDiscrepancyItem): DiscrepancyAlert {
   return {
-    id: d.id,
-    eventId: d.event_id,
-    type: d.type,
-    severity: d.severity,
-    status: d.status,
-    packageId: d.package_id,
-    qrToken: d.qr_token,
-    title: d.title,
-    description: d.description,
-    senderName: d.sender_name,
-    receiverName: d.receiver_name,
-    expectedStop: d.expected_stop ?? undefined,
-    actualCheckpoint: d.actual_checkpoint,
-    reportedAt: d.reported_at,
-    reportedBy: d.reported_by,
+    id: String(d?.id ?? ''),
+    eventId: String(d?.event_id ?? ''),
+    type: d?.type ?? 'unexpected_qr',
+    severity: d?.severity ?? 'warning',
+    status: d?.status ?? 'open',
+    packageId: String(d?.package_id ?? ''),
+    qrToken: String(d?.qr_token ?? d?.package_id ?? ''),
+    title: String(d?.title ?? 'Custody Discrepancy'),
+    description: String(d?.description ?? ''),
+    senderName: String(d?.sender_name ?? 'Origin Shipper'),
+    receiverName: String(d?.receiver_name ?? 'Unassigned / Cargo'),
+    expectedStop: d?.expected_stop ?? undefined,
+    actualCheckpoint: (d?.actual_checkpoint ?? 'loaded') as CheckpointStage,
+    reportedAt: String(d?.reported_at ?? ''),
+    reportedBy: String(d?.reported_by ?? 'Operator'),
   }
 }
 

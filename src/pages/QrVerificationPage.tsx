@@ -49,8 +49,37 @@ const CHECKPOINTS: Array<{ id: CheckpointStage; label: string; allowedRoles: str
   { id: 'loaded', label: 'Loaded', allowedRoles: 'Any Verified Account' },
   { id: 'transit', label: 'Transit', allowedRoles: 'Any Verified Account' },
   { id: 'unloaded', label: 'Unloaded', allowedRoles: 'Any Verified Account' },
-  { id: 'delivered', label: 'Delivered', allowedRoles: 'Assigned Receiver UID only' },
+  { id: 'delivered', label: 'Delivered', allowedRoles: 'Assigned Receiver UID (or Authorized if Optional)' },
 ]
+
+function safeStopScanner(inst: Html5Qrcode | null): void {
+  if (!inst) return
+  try {
+    const scanning = Boolean((inst as unknown as { isScanning?: boolean }).isScanning)
+    if (scanning) {
+      void inst
+        .stop()
+        .then(() => {
+          try {
+            inst.clear()
+          } catch {
+            // ignore clear error
+          }
+        })
+        .catch(() => {
+          try {
+            inst.clear()
+          } catch {
+            // ignore clear error
+          }
+        })
+    } else {
+      inst.clear()
+    }
+  } catch {
+    // never let scanner cleanup throw during React unmount/toggle
+  }
+}
 
 export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
   hasShipment,
@@ -83,68 +112,137 @@ export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
     try {
       const res = await onVerifyToken(checkpoint, token)
       setRecentBanner({
-        tone: res.tone,
-        headline: res.headline,
-        detail: res.detail,
+        tone: res?.tone ?? 'red',
+        headline: res?.headline ?? 'Scan Processed',
+        detail: res?.detail ?? '',
       })
-      if (res.pkgId) {
+      if (res?.pkgId) {
         setRecentTopIds((prev) => [res.pkgId!, ...prev.filter((id) => id !== res.pkgId)])
       }
-      if (res.ok) {
+      if (res?.ok) {
         setManualToken('')
       }
+    } catch (err) {
+      setRecentBanner({
+        tone: 'red',
+        headline: 'Verification Error',
+        detail:
+          err instanceof Error
+            ? err.message
+            : 'Unexpected error verifying signed QR token.',
+      })
     } finally {
       setIsVerifying(false)
     }
   }
 
+  const handleToggleCamera = () => {
+    setCameraError(null)
+    if (cameraActive) {
+      setCameraActive(false)
+      return
+    }
+    if (typeof window === 'undefined' || !window.isSecureContext) {
+      setCameraError(
+        'Camera access requires HTTPS (or localhost). Paste the signed QR token manually below.',
+      )
+      return
+    }
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function'
+    ) {
+      setCameraError(
+        'Camera API is unavailable in this browser or context. Paste the signed QR token manually below.',
+      )
+      return
+    }
+    setCameraActive(true)
+  }
+
   useEffect(() => {
     if (!cameraActive || !alignmentLocked) {
-      if (scannerRef.current) {
-        const inst = scannerRef.current
-        scannerRef.current = null
-        void inst.stop().then(() => inst.clear()).catch(() => undefined)
-      }
+      const inst = scannerRef.current
+      scannerRef.current = null
+      safeStopScanner(inst)
+      return
+    }
+
+    if (
+      typeof window === 'undefined' ||
+      !window.isSecureContext ||
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      setCameraError(
+        'Camera access requires HTTPS and browser mediaDevices support. Enter the QR token manually below.',
+      )
+      setCameraActive(false)
       return
     }
 
     let cancelled = false
-    const qrReader = new Html5Qrcode('indcargonex-qr-reader')
-    scannerRef.current = qrReader
+    let qrReader: Html5Qrcode | null = null
 
-    void qrReader
-      .start(
-        { facingMode: 'environment' },
-        { fps: 8, qrbox: { width: 180, height: 180 } },
-        (decodedText) => {
-          if (cancelled || decodedText === lastDecodedRef.current) return
-          lastDecodedRef.current = decodedText
-          void handleRealVerify(decodedText)
-          window.setTimeout(() => {
-            lastDecodedRef.current = ''
-          }, 2500)
-        },
-        () => {
-          // ignore per-frame no-QR decode noise
-        },
-      )
-      .then(() => {
+    const startScanner = async () => {
+      try {
+        const cameras = await Html5Qrcode.getCameras()
+        if (cancelled) return
+        if (!cameras || cameras.length === 0) {
+          setCameraError(
+            'No webcam detected on this device. Paste the signed QR token manually below.',
+          )
+          setCameraActive(false)
+          return
+        }
+
+        const readerEl = document.getElementById('indcargonex-qr-reader')
+        if (!readerEl) {
+          setCameraError('Scanner element unavailable. Paste the QR token manually below.')
+          setCameraActive(false)
+          return
+        }
+
+        qrReader = new Html5Qrcode('indcargonex-qr-reader')
+        scannerRef.current = qrReader
+
+        await qrReader.start(
+          { facingMode: 'environment' },
+          { fps: 8, qrbox: { width: 180, height: 180 } },
+          (decodedText) => {
+            if (cancelled || !decodedText || decodedText === lastDecodedRef.current) return
+            lastDecodedRef.current = decodedText
+            void handleRealVerify(decodedText)
+            window.setTimeout(() => {
+              lastDecodedRef.current = ''
+            }, 2500)
+          },
+          () => {
+            // ignore per-frame no-QR decode noise
+          },
+        )
         if (!cancelled) setCameraError(null)
-      })
-      .catch(() => {
+      } catch (err) {
         if (!cancelled) {
-          setCameraError('No webcam accessible in this browser session — paste or enter the signed QR token manually below.')
+          const msg = err instanceof Error ? err.message : ''
+          setCameraError(
+            msg && /permission|notallowed/i.test(msg)
+              ? 'Camera permission denied by browser. Allow camera access or paste the signed QR token manually below.'
+              : 'No webcam accessible in this browser session — paste or enter the signed QR token manually below.',
+          )
           setCameraActive(false)
         }
-      })
+      }
+    }
+
+    void startScanner()
 
     return () => {
       cancelled = true
-      if (scannerRef.current) {
-        const inst = scannerRef.current
-        scannerRef.current = null
-        void inst.stop().then(() => inst.clear()).catch(() => undefined)
-      }
+      const inst = scannerRef.current || qrReader
+      scannerRef.current = null
+      safeStopScanner(inst)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cameraActive, alignmentLocked])
@@ -297,10 +395,7 @@ export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
 
           <button
             type="button"
-            onClick={() => {
-              setCameraError(null)
-              setCameraActive((c) => !c)
-            }}
+            onClick={handleToggleCamera}
             className="absolute right-3 bottom-3 z-10 inline-flex items-center gap-1.5 rounded border border-[#334155] bg-[#1E293B] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#334155]"
           >
             {cameraActive ? (
@@ -457,49 +552,51 @@ export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
             </thead>
             <tbody className="divide-y divide-[#E2E8F0]">
               {sortedChecklist.map((pkg) => {
-                const isRecent = recentTopIds[0] === pkg.id
-                const sMatch = authUser && pkg.assignedSenderUid === authUser.uid
-                const rMatch = authUser && pkg.assignedReceiverUid === authUser.uid
+                const isRecent = recentTopIds[0] === pkg?.id
+                const sMatch = Boolean(authUser?.uid && pkg?.assignedSenderUid === authUser.uid)
+                const rMatch = Boolean(authUser?.uid && pkg?.assignedReceiverUid === authUser.uid)
+                const safeStatus = pkg?.status ?? 'expected'
+                const safeStop = pkg?.stopNumber ?? 1
                 return (
                   <tr
-                    key={pkg.id}
-                    onClick={() => onSelectPackage(pkg)}
+                    key={pkg?.id || Math.random()}
+                    onClick={() => pkg && onSelectPackage(pkg)}
                     className={`cursor-pointer transition-colors hover:bg-[#F8FAFC] ${
                       isRecent ? 'bg-[#ECFDF5]/60' : ''
                     }`}
                   >
                     <td className="px-4 py-3 font-mono font-semibold text-[#0F172A]">
-                      {pkg.id}
+                      {pkg?.id || '—'}
                     </td>
                     <td className="px-4 py-3 font-mono text-[#475569]">
                       <div
-                        title={pkg.qrToken || undefined}
+                        title={pkg?.qrToken || undefined}
                         className="max-w-[140px] truncate"
                       >
-                        {pkg.qrToken || '—'}
+                        {pkg?.qrToken || '—'}
                       </div>
                     </td>
                     <td className="px-4 py-3 font-mono text-[10px] tabular-nums">
                       <div className={sMatch ? 'font-semibold text-[#047857]' : 'text-[#475569]'}>
-                        S: {pkg.assignedSenderUid || '—'}
+                        S: {pkg?.assignedSenderUid || '—'}
                       </div>
                       <div className={rMatch ? 'font-semibold text-[#1D4ED8]' : 'text-[#64748B]'}>
-                        R: {pkg.assignedReceiverUid || '—'}
+                        R: {pkg?.assignedReceiverUid || 'Unassigned / Cargo'}
                       </div>
                     </td>
                     <td className="px-4 py-3">
-                      <StopBadge stop={pkg.stopNumber} compact />
+                      <StopBadge stop={safeStop} compact />
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         <span className="text-[11px] text-[#64748B]">
-                          Exp: Stop {pkg.stopNumber}
+                          Exp: Stop {safeStop}
                         </span>
-                        <StatusBadge status={pkg.status} />
+                        <StatusBadge status={safeStatus} />
                       </div>
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-[#64748B] tabular-nums">
-                      {pkg.lastScannedAt || '—'}
+                      {pkg?.lastScannedAt || '—'}
                     </td>
                   </tr>
                 )
