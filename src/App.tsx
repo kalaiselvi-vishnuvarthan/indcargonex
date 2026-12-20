@@ -355,28 +355,25 @@ export function App() {
       (draftShp.origin.trim()
         ? `${draftShp.origin.split(' ')[0]} → ${draftShp.stops.join(' → ')}`
         : draftShp.stops.join(' → '))
+    const created = await createShipmentApi(
+      titlePart,
+      draftShp.vehicleId,
+      draftShp.assignedSenderUid,
+      draftShp.assignedReceiverUid,
+      draftShp.totalStops,
+      draftShp.stopsConfig,
+    )
+    const mapped = mapApiShipmentSummary(created)
+    setShipments((prev) => [mapped, ...prev])
+    setPackagesByShipment((prev) => ({ ...prev, [mapped.id]: [] }))
+    setActiveShipmentId(mapped.id)
+    setActiveScreen('load-studio')
     try {
-      const created = await createShipmentApi(
-        titlePart,
-        draftShp.vehicleId,
-        draftShp.assignedSenderUid,
-        draftShp.assignedReceiverUid,
-        draftShp.totalStops,
-        draftShp.stopsConfig,
-      )
-      const mapped = mapApiShipmentSummary(created)
-      setShipments((prev) => [mapped, ...prev])
-      setPackagesByShipment((prev) => ({ ...prev, [mapped.id]: [] }))
-      setActiveShipmentId(mapped.id)
-      setActiveScreen('load-studio')
       await syncShipmentFromBackend(mapped.id)
-      showToast(`Created shipment ${mapped.id} — add cargo and align in Load Studio`)
-    } catch (err) {
-      showToast(
-        err instanceof ApiError ? err.message : 'Failed to create shipment via backend API',
-        'info',
-      )
+    } catch {
+      // non-fatal sync warning; created shipment is already in state
     }
+    showToast(`Created shipment ${mapped.id} — add cargo and align in Load Studio`)
   }
 
   const handleUpdateStops = async (totalStops: number, stopsConfig: StopConfig[]) => {
@@ -723,7 +720,7 @@ export function App() {
       <NewShipmentModal
         open={newShipmentOpen}
         onClose={() => setNewShipmentOpen(false)}
-        onCreate={(shp) => void handleCreateShipment(shp)}
+        onCreate={handleCreateShipment}
       />
 
       <AuthModal

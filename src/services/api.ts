@@ -303,10 +303,24 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   if (currentJwtToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${currentJwtToken}`)
   }
-  const res = await fetchWithTimeout(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers,
-  })
+  let res: Response
+  try {
+    res = await fetchWithTimeout(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers,
+    })
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError(
+        `Request timed out waiting for ${API_BASE_URL}. The server may still be waking up — please retry.`,
+        504,
+      )
+    }
+    throw new ApiError(
+      `Network or CORS error reaching ${API_BASE_URL}. Verify the backend service is running and allows this origin.`,
+      0,
+    )
+  }
   if (!res.ok) {
     let detail = `Request failed (${res.status})`
     try {
