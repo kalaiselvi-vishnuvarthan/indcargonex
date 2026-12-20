@@ -1,0 +1,746 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { CheckCircle2, Info, X } from 'lucide-react'
+import { Header } from './components/layout/Header'
+import { Sidebar } from './components/layout/Sidebar'
+import { AuthModal } from './components/ui/AuthModal'
+import { NewShipmentModal } from './components/ui/NewShipmentModal'
+import { PackageDetailDrawer } from './components/ui/PackageDetailDrawer'
+import { VEHICLE_PRESETS } from './data/mockData'
+import { CustodyAlertsPage } from './pages/CustodyAlertsPage'
+import { LoadStudioPage } from './pages/LoadStudioPage'
+import { OverviewPage } from './pages/OverviewPage'
+import { QrVerificationPage } from './pages/QrVerificationPage'
+import { ReportsLabelsPage } from './pages/ReportsLabelsPage'
+import {
+  ApiError,
+  type ApiCustodyStopSummary,
+  bulkCreatePackages,
+  checkBackendHealth,
+  createShipmentApi,
+  fetchCurrentUserApi,
+  fetchCustodyApi,
+  fetchShipmentDetail,
+  fetchShipments,
+  finalizeAlignmentApi,
+  getAuthToken,
+  mapApiDiscrepancy,
+  mapApiPackageToCargo,
+  mapApiScanEvent,
+  mapApiShipmentSummary,
+  setAuthToken,
+  unlockAlignmentApi,
+  updateDiscrepancyReviewApi,
+  updateShipmentStopsApi,
+  verifyQrScanApi,
+} from './services/api'
+import type {
+  AuthUser,
+  BackendHealth,
+  CargoDraftRow,
+  CargoPackage,
+  CheckpointStage,
+  DiscrepancyAlert,
+  DiscrepancyStatus,
+  NavScreen,
+  PlacementResult,
+  ScanEvent,
+  ShipmentSummary,
+  StopConfig,
+  VehicleId,
+} from './types/cargo'
+import { computeLoadPlan } from './utils/loadPlanner'
+
+export function App() {
+  const [activeScreen, setActiveScreen] = useState<NavScreen>('overview')
+  const [shipments, setShipments] = useState<ShipmentSummary[]>([])
+  const [activeShipmentId, setActiveShipmentId] = useState<string>('')
+
+  const [packagesByShipment, setPackagesByShipment] = useState<
+    Record<string, CargoPackage[]>
+  >({})
+
+  const [scanEvents, setScanEvents] = useState<ScanEvent[]>([])
+  const [discrepancies, setDiscrepancies] = useState<DiscrepancyAlert[]>([])
+  const [stopSummary, setStopSummary] = useState<ApiCustodyStopSummary[]>([])
+  const [draftRows, setDraftRows] = useState<CargoDraftRow[]>([])
+
+  const [selectedDrawerPkgId, setSelectedDrawerPkgId] = useState<string | null>(null)
+  const [focusedPlannerPkgId, setFocusedPlannerPkgId] = useState<string | null>(null)
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null)
+  const [authChecked, setAuthChecked] = useState(false)
+  const [authModalOpen, setAuthModalOpen] = useState(false)
+  const [newShipmentOpen, setNewShipmentOpen] = useState(false)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [backendHealth, setBackendHealth] = useState<BackendHealth>({
+    connected: false,
+    geminiConfigured: false,
+    checked: false,
+  })
+  const [toast, setToast] = useState<{
+    id: number
+    message: string
+    tone: 'success' | 'info'
+  } | null>(null)
+
+  const showToast = (message: string, tone: 'success' | 'info' = 'success') => {
+    setToast({ id: Date.now(), message, tone })
+  }
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
+  const syncShipmentFromBackend = useCallback(async (shipmentId?: string) => {
+    const listRes = await fetchShipments()
+    const mappedList = listRes.map(mapApiShipmentSummary)
+    setShipments(mappedList)
+
+    const targetId =
+      shipmentId && mappedList.some((s) => s.id === shipmentId)
+        ? shipmentId
+        : mappedList[0]?.id || ''
+
+    setActiveShipmentId(targetId)
+
+    if (!targetId) {
+      setPackagesByShipment({})
+      setScanEvents([])
+      setDiscrepancies([])
+      setStopSummary([])
+      return
+    }
+
+    const [detail, custody] = await Promise.all([
+      fetchShipmentDetail(targetId),
+      fetchCustodyApi(targetId),
+    ])
+    setPackagesByShipment((prev) => ({
+      ...prev,
+      [detail.id]: detail.packages.map(mapApiPackageToCargo),
+    }))
+    setScanEvents(detail.scan_events.map(mapApiScanEvent))
+    setDiscrepancies(custody.discrepancies.map(mapApiDiscrepancy))
+    setStopSummary(custody.stop_summary)
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    const init = async () => {
+      try {
+        const health = await checkBackendHealth()
+        if (cancelled) return
+        setBackendHealth({
+          connected: health.status === 'ok',
+          database: health.database,
+          geminiConfigured: health.gemini_configured,
+          checked: true,
+        })
+        if (health.status === 'ok') {
+          if (getAuthToken()) {
+            try {
+              const me = await fetchCurrentUserApi()
+              if (!cancelled) setAuthUser(me)
+            } catch {
+              setAuthToken(null)
+              if (!cancelled) setAuthUser(null)
+            }
+          }
+          if (!cancelled) {
+            await syncShipmentFromBackend()
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setBackendHealth({
+            connected: false,
+            geminiConfigured: false,
+            checked: true,
+          })
+        }
+      } finally {
+        if (!cancelled) setAuthChecked(true)
+      }
+    }
+    void init()
+    return () => {
+      cancelled = true
+    }
+  }, [syncShipmentFromBackend])
+
+  const activeShipment =
+    shipments.find((s) => s.id === activeShipmentId) || shipments[0] || null
+  const activeVehicle =
+    VEHICLE_PRESETS.find((v) => v.id === activeShipment?.vehicleId) ||
+    VEHICLE_PRESETS[1]
+
+  const packages = useMemo(
+    () => (activeShipment ? packagesByShipment[activeShipment.id] ?? [] : []),
+    [packagesByShipment, activeShipment],
+  )
+
+  const placement = useMemo(() => {
+    if (
+      activeShipment?.alignmentLocked &&
+      packages.length > 0 &&
+      packages.some((p) => p.isPlaced !== undefined)
+    ) {
+      const placed = packages
+        .filter((p) => p.isPlaced !== false)
+        .sort((a, b) => a.loadStep - b.loadStep)
+        .map((p) => ({
+          ...p,
+          widthCm: p.rotatedDims?.w ?? p.widthCm,
+          heightCm: p.rotatedDims?.h ?? p.heightCm,
+          lengthCm: p.rotatedDims?.l ?? p.lengthCm,
+          placedCoords: p.coordinates,
+        }))
+      const unplaced = packages
+        .filter((p) => p.isPlaced === false)
+        .map((p) => ({ pkg: p, reason: 'Unplaced in locked alignment' }))
+      const vehVol =
+        activeVehicle.lengthCm * activeVehicle.widthCm * activeVehicle.heightCm
+      const usedVol = placed.reduce(
+        (s, b) => s + b.widthCm * b.heightCm * b.lengthCm,
+        0,
+      )
+      const totalWt = placed.reduce((s, b) => s + b.weightKg, 0)
+      const cg =
+        totalWt > 0
+          ? {
+              x:
+                Math.round(
+                  (placed.reduce(
+                    (s, b) => s + b.weightKg * (b.placedCoords.x + b.widthCm / 2),
+                    0,
+                  ) /
+                    totalWt) *
+                    10,
+                ) / 10,
+              y:
+                Math.round(
+                  (placed.reduce(
+                    (s, b) => s + b.weightKg * (b.placedCoords.y + b.heightCm / 2),
+                    0,
+                  ) /
+                    totalWt) *
+                    10,
+                ) / 10,
+              z:
+                Math.round(
+                  (placed.reduce(
+                    (s, b) => s + b.weightKg * (b.placedCoords.z + b.lengthCm / 2),
+                    0,
+                  ) /
+                    totalWt) *
+                    10,
+                ) / 10,
+            }
+          : {
+              x: Math.round(activeVehicle.widthCm / 2),
+              y: Math.round(activeVehicle.heightCm / 3),
+              z: Math.round(activeVehicle.lengthCm / 2),
+            }
+      const rearPct =
+        activeVehicle.lengthCm > 0
+          ? Math.min(100, Math.max(0, (cg.z / activeVehicle.lengthCm) * 100))
+          : 50
+      const frontPct = Math.round((100 - rearPct) * 10) / 10
+      const rearRounded = Math.round(rearPct * 10) / 10
+      return {
+        placed,
+        unplaced,
+        volumeUsedCm3: usedVol,
+        volumeUtilizationPct: vehVol > 0 ? Math.round((usedVol / vehVol) * 1000) / 10 : 0,
+        totalWeightKg: Math.round(totalWt * 100) / 100,
+        payloadUtilizationPct:
+          activeVehicle.maxPayloadKg > 0
+            ? (totalWt / activeVehicle.maxPayloadKg) * 100
+            : 0,
+        centerOfGravity: cg,
+        frontAxlePct: frontPct,
+        rearAxlePct: rearRounded,
+        cgStatus:
+          frontPct > 65 || rearRounded > 65
+            ? ('Rear Heavy' as const)
+            : ('Balanced CG' as const),
+      }
+    }
+    return computeLoadPlan(packages, activeVehicle)
+  }, [packages, activeVehicle, activeShipment])
+
+  const selectedDrawerPkg =
+    packages.find((p) => p.id === selectedDrawerPkgId) || null
+
+  const cargoReviewCount = useMemo(() => {
+    return draftRows.filter(
+      (r) =>
+        !r.description.trim() ||
+        r.qty <= 0 ||
+        r.lengthCm <= 0 ||
+        r.widthCm <= 0 ||
+        r.heightCm <= 0 ||
+        r.weightKg <= 0,
+    ).length
+  }, [draftRows])
+
+  const openDiscrepancyCount = useMemo(
+    () => discrepancies.filter((d) => d.status === 'open').length,
+    [discrepancies],
+  )
+
+  const handleAuthSuccess = (user: AuthUser, isNew: boolean) => {
+    setAuthUser(user)
+    setAuthModalOpen(false)
+    void syncShipmentFromBackend(activeShipmentId || undefined)
+    showToast(
+      isNew
+        ? `Account created! Your 10-digit UID is ${user.uid}`
+        : `Signed in as ${user.name} · UID ${user.uid}`,
+    )
+  }
+
+  const handleSignOut = () => {
+    setAuthToken(null)
+    setAuthUser(null)
+    setAuthModalOpen(false)
+    showToast('Signed out of session', 'info')
+  }
+
+  const handleSelectShipment = (id: string) => {
+    setActiveShipmentId(id)
+    setSelectedDrawerPkgId(null)
+    setFocusedPlannerPkgId(null)
+    void syncShipmentFromBackend(id)
+  }
+
+  const handleSelectVehicle = (vehicleId: VehicleId) => {
+    if (!activeShipment) return
+    setShipments((prev) =>
+      prev.map((s) =>
+        s.id === activeShipment.id ? { ...s, vehicleId } : s,
+      ),
+    )
+  }
+
+  const handleCreateShipment = async (draftShp: ShipmentSummary) => {
+    const titlePart =
+      draftShp.routeLabel?.trim() ||
+      (draftShp.origin.trim()
+        ? `${draftShp.origin.split(' ')[0]} → ${draftShp.stops.join(' → ')}`
+        : draftShp.stops.join(' → '))
+    try {
+      const created = await createShipmentApi(
+        titlePart,
+        draftShp.vehicleId,
+        draftShp.assignedSenderUid,
+        draftShp.assignedReceiverUid,
+        draftShp.totalStops,
+        draftShp.stopsConfig,
+      )
+      const mapped = mapApiShipmentSummary(created)
+      setShipments((prev) => [mapped, ...prev])
+      setPackagesByShipment((prev) => ({ ...prev, [mapped.id]: [] }))
+      setActiveShipmentId(mapped.id)
+      setActiveScreen('load-studio')
+      await syncShipmentFromBackend(mapped.id)
+      showToast(`Created shipment ${mapped.id} — add cargo and align in Load Studio`)
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Failed to create shipment via backend API',
+        'info',
+      )
+    }
+  }
+
+  const handleUpdateStops = async (totalStops: number, stopsConfig: StopConfig[]) => {
+    if (!activeShipment) return
+    await updateShipmentStopsApi(activeShipment.id, totalStops, stopsConfig)
+    await syncShipmentFromBackend(activeShipment.id)
+    showToast(`Saved ${totalStops} delivery stop${totalStops > 1 ? 's' : ''} for ${activeShipment.id}`)
+  }
+
+  const handleSaveDraftOnly = async (validRows: CargoDraftRow[]) => {
+    if (!activeShipment || validRows.length === 0) return
+    try {
+      const bulkRes = await bulkCreatePackages(activeShipment.id, validRows)
+      await syncShipmentFromBackend(activeShipment.id)
+      const validIds = new Set(validRows.map((r) => r.tempId))
+      setDraftRows((prev) => prev.filter((r) => !validIds.has(r.tempId)))
+      showToast(
+        `Saved ${bulkRes.created_count} draft package${bulkRes.created_count > 1 ? 's' : ''}. Finalize alignment to generate QR codes.`,
+      )
+    } catch (err) {
+      showToast(
+        err instanceof ApiError
+          ? err.message
+          : 'Backend API unavailable — could not save draft packages',
+        'info',
+      )
+    }
+  }
+
+  const handleFinalizeAlignment = async (
+    validDraftRows: CargoDraftRow[],
+    livePlacement: PlacementResult,
+    assignedSenderUid?: string | null,
+    assignedReceiverUid?: string | null,
+  ) => {
+    if (!activeShipment) return
+    try {
+      // If there are valid unsaved draft rows in Load Studio, persist them to Turso first
+      if (validDraftRows.length > 0) {
+        await bulkCreatePackages(activeShipment.id, validDraftRows)
+        const validIds = new Set(validDraftRows.map((r) => r.tempId))
+        setDraftRows((prev) => prev.filter((r) => !validIds.has(r.tempId)))
+        const res = await finalizeAlignmentApi(
+          activeShipment.id,
+          activeVehicle.id,
+          [],
+          assignedSenderUid,
+          assignedReceiverUid,
+        )
+        await syncShipmentFromBackend(activeShipment.id)
+        showToast(
+          `Alignment locked & UID-bound QR codes generated for ${res.finalized_count} placed boxes.`,
+        )
+        return
+      }
+
+      const placedPayload = livePlacement.placed.map((p, idx) => ({
+        package_id: p.id,
+        load_step: idx + 1,
+        pos_x: p.placedCoords.x,
+        pos_y: p.placedCoords.y,
+        pos_z: p.placedCoords.z,
+        rot_l: p.lengthCm,
+        rot_w: p.widthCm,
+        rot_h: p.heightCm,
+      }))
+      const res = await finalizeAlignmentApi(
+        activeShipment.id,
+        activeVehicle.id,
+        placedPayload,
+        assignedSenderUid,
+        assignedReceiverUid,
+      )
+      await syncShipmentFromBackend(activeShipment.id)
+      showToast(
+        `Alignment locked & QR codes generated for ${res.finalized_count} placed boxes.`,
+      )
+    } catch (err) {
+      showToast(
+        err instanceof ApiError
+          ? err.message
+          : 'Failed to finalize alignment via backend API',
+        'info',
+      )
+    }
+  }
+
+  const handleUnlockAlignment = async () => {
+    if (!activeShipment) return
+    try {
+      await unlockAlignmentApi(activeShipment.id)
+      await syncShipmentFromBackend(activeShipment.id)
+      showToast('Alignment unlocked for re-planning.', 'info')
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Failed to unlock alignment',
+        'info',
+      )
+    }
+  }
+
+  const handleVerifyToken = async (
+    checkpoint: CheckpointStage,
+    manualToken: string,
+  ) => {
+    if (!activeShipment) {
+      return {
+        ok: false,
+        tone: 'red' as const,
+        headline: 'No Active Shipment',
+        detail: 'Create and finalize a shipment before scanning QR tokens.',
+      }
+    }
+    try {
+      const res = await verifyQrScanApi(activeShipment.id, {
+        qr_token_or_id: manualToken.trim(),
+        checkpoint,
+        simulation_kind: 'manual',
+      })
+      await syncShipmentFromBackend(activeShipment.id)
+
+      return {
+        ok: res.ok,
+        tone: res.tone,
+        headline: res.headline,
+        detail: res.detail,
+        pkgId: res.package_id ?? undefined,
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403 && backendHealth.connected) {
+        try {
+          await syncShipmentFromBackend(activeShipment.id)
+        } catch {
+          // ignore sync warning
+        }
+      }
+      return {
+        ok: false,
+        tone: 'red' as const,
+        headline:
+          err instanceof ApiError && err.status === 403
+            ? 'UID / RBAC Authorization Denied'
+            : 'Verification Error',
+        detail:
+          err instanceof ApiError
+            ? err.message
+            : 'Unable to reach FastAPI backend at http://127.0.0.1:8001',
+      }
+    }
+  }
+
+  const handleUpdateDiscrepancyStatus = async (id: string, status: DiscrepancyStatus) => {
+    if (!activeShipment) return
+    const target = discrepancies.find((d) => d.id === id)
+    const eventId = target?.eventId || id.replace(/^DISC-/, '')
+    try {
+      await updateDiscrepancyReviewApi(eventId, status)
+      await syncShipmentFromBackend(activeShipment.id)
+      showToast(`Alert ${id} saved as ${status.replace('_', ' ')} in Turso`)
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Failed to update discrepancy in Turso',
+        'info',
+      )
+    }
+  }
+
+  const hasShipment = Boolean(activeShipment)
+  const reportShipment: ShipmentSummary = activeShipment || {
+    id: 'NONE',
+    routeLabel: 'No Active Shipment',
+    origin: '',
+    stops: ['Stop 1'],
+    totalStops: 1,
+    stopsConfig: [{ stopNumber: 1, city: 'Stop 1', receiverUid: null }],
+    vehicleId: activeVehicle.id,
+    alignmentLocked: false,
+    dispatchDate: '',
+    driverName: '',
+    vehiclePlate: '',
+    packageCount: 0,
+  }
+
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-5 text-xs font-medium text-[#64748B]">
+        Connecting to IndCargoNex API...
+      </div>
+    )
+  }
+
+  if (!authUser) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A]">
+        <div className="mx-auto flex min-h-screen max-w-4xl flex-col items-center justify-center p-5">
+          {!backendHealth.connected && (
+            <div className="mb-4 w-full max-w-md rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-xs text-[#B91C1C]">
+              Backend API unreachable at <code className="font-mono">http://127.0.0.1:8001</code>. Start both servers with <code className="font-mono">npm run dev</code> before signing in.
+            </div>
+          )}
+          <AuthModal
+            open
+            embedded
+            currentUser={null}
+            onClose={() => undefined}
+            onAuthenticated={handleAuthSuccess}
+            onSignOut={handleSignOut}
+          />
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-[#F8FAFC] text-[#0F172A]">
+      <Sidebar
+        activeScreen={activeScreen}
+        onSelectScreen={setActiveScreen}
+        cargoReviewCount={cargoReviewCount}
+        openDiscrepancyCount={openDiscrepancyCount}
+        authUser={authUser}
+        onOpenAuth={() => setAuthModalOpen(true)}
+        mobileOpen={mobileNavOpen}
+        onCloseMobile={() => setMobileNavOpen(false)}
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <Header
+          activeScreen={activeScreen}
+          shipments={shipments}
+          activeShipmentId={activeShipment?.id || ''}
+          onSelectShipment={handleSelectShipment}
+          authUser={authUser}
+          onOpenAuth={() => setAuthModalOpen(true)}
+          onOpenNewShipment={() => setNewShipmentOpen(true)}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          totalPackages={packages.length}
+          backendHealth={backendHealth}
+        />
+
+        <main className="flex-1 overflow-y-auto">
+          {activeScreen === 'overview' && (
+            <OverviewPage
+              hasShipment={hasShipment}
+              packages={packages}
+              scanEvents={scanEvents}
+              discrepancies={discrepancies}
+              placement={placement}
+              activeVehicle={activeVehicle}
+              totalStops={activeShipment?.totalStops ?? 1}
+              stopsConfig={activeShipment?.stopsConfig}
+              authUser={authUser}
+              backendHealth={backendHealth}
+              onSelectPackage={(pkg) => setSelectedDrawerPkgId(pkg.id)}
+              onNavigate={setActiveScreen}
+              onOpenNewShipment={() => setNewShipmentOpen(true)}
+              onOpenAuth={() => setAuthModalOpen(true)}
+            />
+          )}
+
+          {activeScreen === 'load-studio' && (
+            <LoadStudioPage
+              key={activeShipment?.id || 'empty'}
+              hasShipment={hasShipment}
+              shipmentId={activeShipment?.id || ''}
+              totalStops={activeShipment?.totalStops ?? 1}
+              stopsConfig={activeShipment?.stopsConfig ?? []}
+              packages={packages}
+              draftRows={draftRows}
+              onUpdateDraftRows={setDraftRows}
+              activeVehicle={activeVehicle}
+              onSelectVehicle={handleSelectVehicle}
+              focusedPkgId={focusedPlannerPkgId}
+              onSelectPackage={(pkg) => setSelectedDrawerPkgId(pkg.id)}
+              alignmentLocked={activeShipment?.alignmentLocked ?? false}
+              assignedSenderUid={activeShipment?.assignedSenderUid}
+              assignedReceiverUid={activeShipment?.assignedReceiverUid}
+              authUser={authUser}
+              onOpenNewShipment={() => setNewShipmentOpen(true)}
+              onUpdateStops={handleUpdateStops}
+              onSaveDraftOnly={handleSaveDraftOnly}
+              onFinalizeAlignment={handleFinalizeAlignment}
+              onUnlockAlignment={handleUnlockAlignment}
+              onNavigate={setActiveScreen}
+              backendHealth={backendHealth}
+            />
+          )}
+
+          {activeScreen === 'qr-verification' && (
+            <QrVerificationPage
+              hasShipment={hasShipment}
+              packages={packages}
+              scanEvents={scanEvents}
+              authUser={authUser}
+              alignmentLocked={activeShipment?.alignmentLocked ?? false}
+              backendHealth={backendHealth}
+              onNavigate={setActiveScreen}
+              onVerifyToken={handleVerifyToken}
+              onSelectPackage={(pkg) => setSelectedDrawerPkgId(pkg.id)}
+            />
+          )}
+
+          {activeScreen === 'custody-alerts' && (
+            <CustodyAlertsPage
+              hasShipment={hasShipment}
+              packages={packages}
+              scanEvents={scanEvents}
+              discrepancies={discrepancies}
+              stopSummary={stopSummary}
+              onUpdateDiscrepancyStatus={(id, status) =>
+                void handleUpdateDiscrepancyStatus(id, status)
+              }
+              onSelectPackage={(pkg) => setSelectedDrawerPkgId(pkg.id)}
+              onNavigate={setActiveScreen}
+            />
+          )}
+
+          {activeScreen === 'reports-labels' && (
+            <ReportsLabelsPage
+              hasShipment={hasShipment}
+              shipment={reportShipment}
+              packages={packages}
+              scanEvents={scanEvents}
+              discrepancies={discrepancies}
+              placement={placement}
+              activeVehicle={activeVehicle}
+              alignmentLocked={activeShipment?.alignmentLocked ?? false}
+              onNavigate={setActiveScreen}
+            />
+          )}
+        </main>
+      </div>
+
+      <PackageDetailDrawer
+        pkg={selectedDrawerPkg}
+        scanEvents={scanEvents}
+        onClose={() => setSelectedDrawerPkgId(null)}
+        onNavigateToPlanner={(pkgId) => {
+          setFocusedPlannerPkgId(pkgId)
+          setActiveScreen('load-studio')
+        }}
+      />
+
+      <NewShipmentModal
+        open={newShipmentOpen}
+        onClose={() => setNewShipmentOpen(false)}
+        onCreate={(shp) => void handleCreateShipment(shp)}
+      />
+
+      <AuthModal
+        open={authModalOpen}
+        currentUser={authUser}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={handleAuthSuccess}
+        onUserUpdated={(updatedUser) => {
+          setAuthUser(updatedUser)
+          showToast(
+            updatedUser.email
+              ? `Bound email ${updatedUser.email} to UID ${updatedUser.uid}`
+              : 'Account updated',
+          )
+        }}
+        onSignOut={handleSignOut}
+      />
+
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="no-print fixed right-5 bottom-5 z-50 flex items-center gap-2.5 rounded-lg border border-[#E2E8F0] bg-[#0F172A] px-4 py-2.5 text-xs font-medium text-white"
+        >
+          {toast.tone === 'success' ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#10B981]" strokeWidth={1.75} />
+          ) : (
+            <Info className="h-4 w-4 shrink-0 text-[#38BDF8]" strokeWidth={1.75} />
+          )}
+          <span>{toast.message}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
+            className="ml-1 rounded p-0.5 text-[#94A3B8] hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default App

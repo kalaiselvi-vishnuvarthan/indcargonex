@@ -1,0 +1,6 @@
+@echo off
+cd /d "%~dp0"
+echo Starting IndCargoNex (FastAPI 127.0.0.1:8001 + Vite http://localhost:5173)...
+echo Browser will open automatically once both servers are ready...
+"C:\Program Files\nodejs\node.exe" scripts\dev.mjs --open
+pause
