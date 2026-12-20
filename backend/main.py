@@ -61,10 +61,15 @@ from schemas import (
 )
 from seed import ensure_reference_vehicles
 from services.auth import (
+    ALLOW_GUEST_BYPASS,
+    GUEST_USER_ID,
+    GUEST_USER_UID,
     create_access_token,
     enforce_checkpoint_rbac,
+    ensure_guest_user,
     generate_unique_10_digit_uid,
     get_current_user,
+    get_current_user_or_guest,
     hash_password,
     is_valid_10_digit_uid,
     send_verification_otp_email,
@@ -686,10 +691,13 @@ def lookup_user_by_uid(uid: str) -> UserLookupOut:
             status_code=400,
             detail="UID must be an exact 10-digit numeric ID starting with 1-9.",
         )
-    user = query_one(
-        "SELECT uid, name, organization, role FROM users WHERE uid = ?",
-        [cleaned],
-    )
+    if ALLOW_GUEST_BYPASS and cleaned == GUEST_USER_UID:
+        user = ensure_guest_user()
+    else:
+        user = query_one(
+            "SELECT uid, name, organization, role FROM users WHERE uid = ?",
+            [cleaned],
+        )
     if not user:
         raise HTTPException(status_code=404, detail=f"No registered account found for UID {cleaned}.")
     return UserLookupOut(
@@ -776,7 +784,7 @@ def list_shipments() -> list[ShipmentSummaryOut]:
 @app.post("/api/shipments", response_model=ShipmentSummaryOut)
 def create_shipment(
     payload: ShipmentCreateRequest,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    _current_user: dict[str, Any] = Depends(get_current_user_or_guest),
 ) -> ShipmentSummaryOut:
     vehicle = query_one("SELECT id, name FROM vehicles WHERE id = ?", [payload.vehicle_id])
     if not vehicle:
@@ -849,7 +857,7 @@ def create_shipment(
 def update_shipment_stops(
     shipment_id: str,
     payload: ShipmentStopsUpdateRequest,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    _current_user: dict[str, Any] = Depends(get_current_user_or_guest),
 ) -> ShipmentSummaryOut:
     shipment = query_one(
         """
@@ -1039,7 +1047,7 @@ async def parse_cargo_file(file: UploadFile = File(...)) -> CargoParseResponse:
 def bulk_create_packages(
     shipment_id: str,
     payload: BulkPackagesRequest,
-    current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user_or_guest),
 ) -> BulkPackagesResponse:
     shipment = query_one(
         "SELECT id, assigned_sender_uid, assigned_receiver_uid, total_stops, stops_json FROM shipments WHERE id = ?",
@@ -1551,7 +1559,7 @@ def download_package_qr_label(package_id: str) -> Response:
 @app.post("/api/scans/verify", response_model=VerifyScanResponse)
 def verify_signed_qr_scan(
     payload: VerifyScanV2Request,
-    current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user_or_guest),
 ) -> VerifyScanResponse:
     cp_norm = payload.checkpoint.strip().lower()
     # For intermediate hub checkpoints (warehouse_in / loaded / transit / unloaded), enforce role RBAC up front;
@@ -1691,22 +1699,24 @@ def verify_signed_qr_scan(
     )
 
     if cp_norm in ("depart", "collected", "collection"):
-        if not pkg_sender_uid or actor_uid != pkg_sender_uid:
-            deny_note = (
-                f"Depart scan denied: assigned to Sender UID {pkg_sender_uid}, "
-                f"but scanned by UID {actor_uid}"
-            )
-            _insert_scan_event(pkg["id"], "unauthorized_sender", "open", deny_note)
-            raise HTTPException(status_code=403, detail=deny_note)
+        if not (current_user.get("id") == GUEST_USER_ID and not pkg_sender_uid):
+            if not pkg_sender_uid or actor_uid != pkg_sender_uid:
+                deny_note = (
+                    f"Depart scan denied: assigned to Sender UID {pkg_sender_uid}, "
+                    f"but scanned by UID {actor_uid}"
+                )
+                _insert_scan_event(pkg["id"], "unauthorized_sender", "open", deny_note)
+                raise HTTPException(status_code=403, detail=deny_note)
 
     if cp_norm in ("delivered", "received"):
-        if not pkg_receiver_uid or actor_uid != pkg_receiver_uid:
-            deny_note = (
-                f"Receive scan denied: assigned to Receiver UID {pkg_receiver_uid}, "
-                f"but scanned by UID {actor_uid}"
-            )
-            _insert_scan_event(pkg["id"], "unauthorized_receiver", "open", deny_note)
-            raise HTTPException(status_code=403, detail=deny_note)
+        if not (current_user.get("id") == GUEST_USER_ID and not pkg_receiver_uid):
+            if not pkg_receiver_uid or actor_uid != pkg_receiver_uid:
+                deny_note = (
+                    f"Receive scan denied: assigned to Receiver UID {pkg_receiver_uid}, "
+                    f"but scanned by UID {actor_uid}"
+                )
+                _insert_scan_event(pkg["id"], "unauthorized_receiver", "open", deny_note)
+                raise HTTPException(status_code=403, detail=deny_note)
 
     # 5. Check stop / receiver mismatch
     if payload.simulation_kind == "wrong_stop" or int(claims["stop_number"]) != int(pkg["stop_number"]):
@@ -1845,7 +1855,7 @@ def get_shipment_custody(shipment_id: str) -> CustodyResponse:
 def update_discrepancy_review_status(
     event_id: str,
     payload: DiscrepancyReviewUpdateRequest,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    _current_user: dict[str, Any] = Depends(get_current_user_or_guest),
 ) -> dict[str, str]:
     clean_id = event_id.removeprefix("DISC-")
     ev = query_one("SELECT id FROM scan_events WHERE id = ?", [clean_id])
