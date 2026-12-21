@@ -139,7 +139,7 @@ export const NewShipmentModal: React.FC<NewShipmentModalProps> = ({
       onClose={() => {
         if (!submitting) onClose()
       }}
-      className="m-auto w-full max-w-xl overflow-hidden rounded-lg border border-[#E2E8F0] bg-white p-0 text-[#0F172A]"
+      className="m-auto w-full max-w-2xl overflow-hidden rounded-lg border border-[#E2E8F0] bg-white p-0 text-[#0F172A]"
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="flex max-h-[85vh] flex-col">
         {/* Sticky Header */}
@@ -244,12 +244,12 @@ export const NewShipmentModal: React.FC<NewShipmentModalProps> = ({
                   key={row.stopNumber}
                   className="grid grid-cols-1 gap-2 rounded-md border border-[#E2E8F0] bg-white p-2 sm:grid-cols-12 sm:items-center"
                 >
-                  <div className="flex items-center gap-1.5 sm:col-span-3">
+                  <div className="flex items-center gap-1.5 sm:col-span-2">
                     <span
                       className="h-2.5 w-2.5 shrink-0 rounded-full"
                       style={{ backgroundColor: getStopColorHex(row.stopNumber) }}
                     />
-                    <span className="font-mono text-xs font-semibold text-[#0F172A]">
+                    <span className="font-mono text-xs font-semibold whitespace-nowrap text-[#0F172A]">
                       Stop #{row.stopNumber}
                     </span>
                   </div>
@@ -264,7 +264,7 @@ export const NewShipmentModal: React.FC<NewShipmentModalProps> = ({
                       className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs text-[#0F172A]"
                     />
                   </div>
-                  <div className="sm:col-span-4">
+                  <div className="sm:col-span-5">
                     <input
                       type="text"
                       maxLength={10}
@@ -354,8 +354,8 @@ export const NewShipmentModal: React.FC<NewShipmentModalProps> = ({
                 type="text"
                 placeholder="Plate number (optional)"
                 value={vehiclePlate}
-                onChange={(e) => setVehiclePlate(e.target.value)}
-                className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-[#0F172A] uppercase"
+                onChange={(e) => setVehiclePlate(e.target.value.toUpperCase())}
+                className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-[#0F172A] placeholder:font-sans placeholder:normal-case"
               />
             </div>
           </div>

@@ -443,10 +443,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
           {/* Table */}
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full min-w-[820px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-[#E2E8F0] bg-[#F1F5F9] text-[11px] font-semibold tracking-wide text-[#475569] uppercase">
-                  <th scope="col" className="px-4 py-3">
+                  <th scope="col" className="px-3.5 py-3">
                     <button
                       type="button"
                       onClick={() => handleSort('id')}
@@ -456,7 +456,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       <ArrowDownUp className="h-3 w-3" strokeWidth={1.75} />
                     </button>
                   </th>
-                  <th scope="col" className="px-4 py-3">
+                  <th scope="col" className="px-3.5 py-3">
                     <button
                       type="button"
                       onClick={() => handleSort('description')}
@@ -466,7 +466,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       <ArrowDownUp className="h-3 w-3" strokeWidth={1.75} />
                     </button>
                   </th>
-                  <th scope="col" className="px-4 py-3">
+                  <th scope="col" className="px-3.5 py-3">
                     <button
                       type="button"
                       onClick={() => handleSort('senderName')}
@@ -476,7 +476,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       <ArrowDownUp className="h-3 w-3" strokeWidth={1.75} />
                     </button>
                   </th>
-                  <th scope="col" className="px-4 py-3">
+                  <th scope="col" className="px-3.5 py-3">
                     <button
                       type="button"
                       onClick={() => handleSort('stopNumber')}
@@ -486,8 +486,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       <ArrowDownUp className="h-3 w-3" strokeWidth={1.75} />
                     </button>
                   </th>
-                  <th scope="col" className="px-4 py-3">Dimensions</th>
-                  <th scope="col" className="px-4 py-3 text-right">
+                  <th scope="col" className="px-3.5 py-3">Dimensions</th>
+                  <th scope="col" className="px-3.5 py-3 text-right">
                     <button
                       type="button"
                       onClick={() => handleSort('weightKg')}
@@ -497,8 +497,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       <ArrowDownUp className="h-3 w-3" strokeWidth={1.75} />
                     </button>
                   </th>
-                  <th scope="col" className="px-4 py-3">Tags</th>
-                  <th scope="col" className="px-4 py-3">
+                  <th scope="col" className="px-3.5 py-3">Tags</th>
+                  <th scope="col" className="min-w-[116px] px-3.5 py-3 whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => handleSort('status')}
@@ -534,36 +534,36 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       }}
                       className="cursor-pointer transition-colors hover:bg-[#F8FAFC] focus-visible:bg-[#EFF6FF]"
                     >
-                      <td className="px-4 py-3 font-mono font-semibold text-[#0F172A] whitespace-nowrap">
+                      <td className="px-3.5 py-3 font-mono font-semibold text-[#0F172A] whitespace-nowrap">
                         <div>{pkg.id}</div>
                         <div
                           title={pkg.qrToken || undefined}
-                          className="max-w-[175px] truncate text-[10px] font-normal text-[#94A3B8]"
+                          className="max-w-[165px] truncate text-[10px] font-normal text-[#94A3B8]"
                         >
                           {pkg.qrToken || (
                             <span className="text-[#B45309]">PENDING ALIGNMENT</span>
                           )}
                         </div>
                       </td>
-                      <td className="px-4 py-3 font-medium text-[#0F172A]">
+                      <td className="px-3.5 py-3 font-medium text-[#0F172A]">
                         {pkg.description}
                       </td>
-                      <td className="px-4 py-3 text-[#475569] whitespace-nowrap">
+                      <td className="px-3.5 py-3 text-[#475569] whitespace-nowrap">
                         {pkg.senderName}
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
+                      <td className="px-3.5 py-3 whitespace-nowrap">
                         <StopBadge stop={pkg.stopNumber} compact />
                       </td>
-                      <td className="px-4 py-3 font-mono text-[#475569] tabular-nums whitespace-nowrap">
+                      <td className="px-3.5 py-3 font-mono text-[#475569] tabular-nums whitespace-nowrap">
                         {pkg.lengthCm}×{pkg.widthCm}×{pkg.heightCm} cm
                       </td>
-                      <td className="px-4 py-3 text-right font-mono font-medium text-[#0F172A] tabular-nums whitespace-nowrap">
+                      <td className="px-3.5 py-3 text-right font-mono font-medium text-[#0F172A] tabular-nums whitespace-nowrap">
                         {pkg.weightKg} kg
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-3.5 py-3">
                         <PackageTagList pkg={pkg} />
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
+                      <td className="min-w-[116px] px-3.5 py-3 whitespace-nowrap">
                         <StatusBadge status={pkg.status} />
                       </td>
                     </tr>

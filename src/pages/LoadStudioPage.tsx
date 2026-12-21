@@ -148,7 +148,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
 
   useEffect(() => {
     const clean = senderUidInput.trim()
-    if (!/^(0{10}|[1-9]\d{9})$/.test(clean) || !backendHealth.connected) {
+    if (!/^[1-9]\d{9}$/.test(clean) || !backendHealth.connected) {
       return
     }
     let cancelled = false
@@ -174,7 +174,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
 
   useEffect(() => {
     const clean = receiverUidInput.trim()
-    if (!/^(0{10}|[1-9]\d{9})$/.test(clean) || !backendHealth.connected) {
+    if (!/^[1-9]\d{9}$/.test(clean) || !backendHealth.connected) {
       return
     }
     let cancelled = false
@@ -201,48 +201,26 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
   const senderLookup = useMemo(() => {
     const clean = senderUidInput.trim()
     if (!clean) return { status: 'idle' as const }
-    if (!/^(0{10}|[1-9]\d{9})$/.test(clean)) {
-      return { status: 'err' as const, msg: 'Enter 10 numeric digits' }
-    }
-    if (clean === '0000000000') {
-      return {
-        status: 'ok' as const,
-        user: {
-          uid: '0000000000',
-          name: authUser?.name || 'Guest User',
-          organization: authUser?.organization || 'Local Test',
-          role: authUser?.role || 'warehouse',
-        },
-      }
+    if (!/^[1-9]\d{9}$/.test(clean)) {
+      return { status: 'err' as const, msg: 'Enter 10 numeric digits (first digit 1-9)' }
     }
     if (senderLookupRaw && senderLookupRaw.uid === clean) {
       return senderLookupRaw
     }
     return { status: 'idle' as const }
-  }, [senderUidInput, senderLookupRaw, authUser])
+  }, [senderUidInput, senderLookupRaw])
 
   const receiverLookup = useMemo(() => {
     const clean = receiverUidInput.trim()
     if (!clean) return { status: 'idle' as const }
-    if (!/^(0{10}|[1-9]\d{9})$/.test(clean)) {
-      return { status: 'err' as const, msg: 'Enter 10 numeric digits (or leave blank)' }
-    }
-    if (clean === '0000000000') {
-      return {
-        status: 'ok' as const,
-        user: {
-          uid: '0000000000',
-          name: authUser?.name || 'Guest User',
-          organization: authUser?.organization || 'Local Test',
-          role: authUser?.role || 'warehouse',
-        },
-      }
+    if (!/^[1-9]\d{9}$/.test(clean)) {
+      return { status: 'err' as const, msg: 'Enter 10 numeric digits (first digit 1-9, or leave blank)' }
     }
     if (receiverLookupRaw && receiverLookupRaw.uid === clean) {
       return receiverLookupRaw
     }
     return { status: 'idle' as const }
-  }, [receiverUidInput, receiverLookupRaw, authUser])
+  }, [receiverUidInput, receiverLookupRaw])
   // Left Panel: Cargo Input state
   const [mode, setMode] = useState<InputMode>('ai')
   const [nlText, setNlText] = useState('')
@@ -792,7 +770,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
   const handleManualAdd = (e: React.FormEvent) => {
     e.preventDefault()
     if (!mDesc.trim()) return
-    const valid10 = /^(0{10}|[1-9]\d{9})$/
+    const valid10 = /^[1-9]\d{9}$/
     const resolvedSenderUid = valid10.test(senderUidInput.trim())
       ? senderUidInput.trim()
       : undefined
@@ -1284,11 +1262,11 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
                     prev.map((r) => ({
                       ...r,
                       assignedSenderUid:
-                        /^(0{10}|[1-9]\d{9})$/.test(senderUidInput.trim())
+                        /^[1-9]\d{9}$/.test(senderUidInput.trim())
                           ? senderUidInput.trim()
                           : r.assignedSenderUid,
                       assignedReceiverUid:
-                        /^(0{10}|[1-9]\d{9})$/.test(receiverUidInput.trim())
+                        /^[1-9]\d{9}$/.test(receiverUidInput.trim())
                           ? receiverUidInput.trim()
                           : r.assignedReceiverUid,
                     })),
@@ -1386,12 +1364,12 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
               {receiverLookup.status === 'err' && (
                 <div
                   className={`mt-1 text-[10px] font-medium ${
-                    /^(0{10}|[1-9]\d{9})$/.test(receiverUidInput.trim())
+                    /^[1-9]\d{9}$/.test(receiverUidInput.trim())
                       ? 'text-[#B45309]'
                       : 'text-[#B91C1C]'
                   }`}
                 >
-                  {/^(0{10}|[1-9]\d{9})$/.test(receiverUidInput.trim())
+                  {/^[1-9]\d{9}$/.test(receiverUidInput.trim())
                     ? 'Unregistered 10-digit UID (allowed — prints as Unregistered UID)'
                     : receiverLookup.msg}
                 </div>

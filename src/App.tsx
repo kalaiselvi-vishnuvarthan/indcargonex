@@ -53,20 +53,6 @@ import type {
 } from './types/cargo'
 import { computeLoadPlan } from './utils/loadPlanner'
 
-// TODO: Set BYPASS_AUTH = false (or set VITE_BYPASS_AUTH=false) once done testing core features to re-enable login.
-const BYPASS_AUTH = import.meta.env.VITE_BYPASS_AUTH !== 'false'
-
-const GUEST_USER: AuthUser = {
-  id: 'USR-GUEST',
-  uid: '0000000000',
-  name: 'Guest User',
-  email: 'guest@local.test',
-  organization: 'Local Test',
-  role: 'warehouse',
-  auth_provider: 'guest',
-  email_verified: true,
-}
-
 export function App() {
   const [activeScreen, setActiveScreen] = useState<NavScreen>('overview')
   const [shipments, setShipments] = useState<ShipmentSummary[]>([])
@@ -83,10 +69,8 @@ export function App() {
 
   const [selectedDrawerPkgId, setSelectedDrawerPkgId] = useState<string | null>(null)
   const [focusedPlannerPkgId, setFocusedPlannerPkgId] = useState<string | null>(null)
-  const [authUser, setAuthUser] = useState<AuthUser | null>(
-    BYPASS_AUTH ? GUEST_USER : null,
-  )
-  const [authChecked, setAuthChecked] = useState(BYPASS_AUTH)
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null)
+  const [authChecked, setAuthChecked] = useState(false)
   const [authModalOpen, setAuthModalOpen] = useState(false)
   const [newShipmentOpen, setNewShipmentOpen] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
@@ -161,16 +145,14 @@ export function App() {
           if (getAuthToken()) {
             try {
               const me = await fetchCurrentUserApi()
-              if (!cancelled) setAuthUser(me)
+              if (!cancelled) {
+                setAuthUser(me)
+                await syncShipmentFromBackend()
+              }
             } catch {
               setAuthToken(null)
-              if (!cancelled) setAuthUser(BYPASS_AUTH ? GUEST_USER : null)
+              if (!cancelled) setAuthUser(null)
             }
-          } else if (BYPASS_AUTH && !cancelled) {
-            setAuthUser((prev) => prev ?? GUEST_USER)
-          }
-          if (!cancelled) {
-            await syncShipmentFromBackend()
           }
         }
       } catch {
@@ -180,9 +162,6 @@ export function App() {
             geminiConfigured: false,
             checked: true,
           })
-          if (BYPASS_AUTH) {
-            setAuthUser((prev) => prev ?? GUEST_USER)
-          }
         }
       } finally {
         if (!cancelled) {
@@ -331,12 +310,16 @@ export function App() {
 
   const handleSignOut = () => {
     setAuthToken(null)
-    setAuthUser(BYPASS_AUTH ? GUEST_USER : null)
+    setAuthUser(null)
+    setShipments([])
+    setActiveShipmentId('')
+    setPackagesByShipment({})
+    setScanEvents([])
+    setDiscrepancies([])
+    setStopSummary([])
+    setDraftRows([])
     setAuthModalOpen(false)
-    showToast(
-      BYPASS_AUTH ? 'Returned to Guest User session' : 'Signed out of session',
-      'info',
-    )
+    showToast('Signed out of session', 'info')
   }
 
   const handleSelectShipment = (id: string) => {
@@ -577,7 +560,7 @@ export function App() {
     packageCount: 0,
   }
 
-  if (!BYPASS_AUTH && !authChecked) {
+  if (!authChecked) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-5 text-xs font-medium text-[#64748B]">
         Connecting to IndCargoNex API...
@@ -585,7 +568,7 @@ export function App() {
     )
   }
 
-  if (!BYPASS_AUTH && !authUser) {
+  if (!authUser) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A]">
         <div className="mx-auto flex min-h-screen max-w-4xl flex-col items-center justify-center p-5">
@@ -632,6 +615,7 @@ export function App() {
           onOpenMobileNav={() => setMobileNavOpen(true)}
           totalPackages={packages.length}
           backendHealth={backendHealth}
+          isInitialLoading={isInitialLoading}
         />
 
         <main className="flex-1 overflow-y-auto">

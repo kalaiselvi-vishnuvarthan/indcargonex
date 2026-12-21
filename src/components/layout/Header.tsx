@@ -14,6 +14,7 @@ interface HeaderProps {
   onOpenMobileNav: () => void
   totalPackages: number
   backendHealth: BackendHealth
+  isInitialLoading?: boolean
 }
 
 const SCREEN_TITLES: Record<NavScreen, string> = {
@@ -35,6 +36,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenMobileNav,
   totalPackages,
   backendHealth,
+  isInitialLoading = false,
 }) => {
   const [copiedUid, setCopiedUid] = useState(false)
 
@@ -76,12 +78,14 @@ export const Header: React.FC<HeaderProps> = ({
           <select
             id="active-shipment-select"
             value={activeShipmentId}
-            disabled={shipments.length === 0}
+            disabled={isInitialLoading || shipments.length === 0}
             onChange={(e) => onSelectShipment(e.target.value)}
             className="max-w-[240px] appearance-none truncate rounded-md border border-[#E2E8F0] bg-[#F8FAFC] py-1.5 pr-7 pl-2.5 font-mono text-xs font-medium text-[#0F172A] transition-colors hover:border-[#CBD5E1] disabled:text-[#94A3B8] xl:max-w-[360px]"
           >
             {shipments.length === 0 ? (
-              <option value="">No shipments yet</option>
+              <option value="">
+                {isInitialLoading ? 'Loading shipments...' : 'No shipments yet'}
+              </option>
             ) : (
               shipments.map((s) => (
                 <option key={s.id} value={s.id}>

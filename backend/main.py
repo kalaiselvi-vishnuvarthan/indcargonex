@@ -61,15 +61,10 @@ from schemas import (
 )
 from seed import ensure_reference_vehicles
 from services.auth import (
-    ALLOW_GUEST_BYPASS,
-    GUEST_USER_ID,
-    GUEST_USER_UID,
     create_access_token,
     enforce_checkpoint_rbac,
-    ensure_guest_user,
     generate_unique_10_digit_uid,
     get_current_user,
-    get_current_user_or_guest,
     hash_password,
     is_valid_10_digit_uid,
     send_verification_otp_email,
@@ -735,13 +730,10 @@ def lookup_user_by_uid(uid: str) -> UserLookupOut:
             status_code=400,
             detail="UID must be an exact 10-digit numeric ID starting with 1-9.",
         )
-    if ALLOW_GUEST_BYPASS and cleaned == GUEST_USER_UID:
-        user = ensure_guest_user()
-    else:
-        user = query_one(
-            "SELECT uid, name, organization, role FROM users WHERE uid = ?",
-            [cleaned],
-        )
+    user = query_one(
+        "SELECT uid, name, organization, role FROM users WHERE uid = ?",
+        [cleaned],
+    )
     if not user:
         raise HTTPException(status_code=404, detail=f"No registered account found for UID {cleaned}.")
     return UserLookupOut(
@@ -778,7 +770,9 @@ def list_vehicles() -> list[VehicleOut]:
 
 
 @app.get("/api/shipments", response_model=list[ShipmentSummaryOut])
-def list_shipments() -> list[ShipmentSummaryOut]:
+def list_shipments(
+    _current_user: dict[str, Any] = Depends(get_current_user),
+) -> list[ShipmentSummaryOut]:
     shps = query_all(
         """
         SELECT s.id, s.title, s.vehicle_id, v.name AS vehicle_name, s.status, s.alignment_locked,
@@ -828,7 +822,7 @@ def list_shipments() -> list[ShipmentSummaryOut]:
 @app.post("/api/shipments", response_model=ShipmentSummaryOut)
 def create_shipment(
     payload: ShipmentCreateRequest,
-    _current_user: dict[str, Any] = Depends(get_current_user_or_guest),
+    _current_user: dict[str, Any] = Depends(get_current_user),
 ) -> ShipmentSummaryOut:
     vehicle = query_one("SELECT id, name FROM vehicles WHERE id = ?", [payload.vehicle_id])
     if not vehicle:
@@ -901,7 +895,7 @@ def create_shipment(
 def update_shipment_stops(
     shipment_id: str,
     payload: ShipmentStopsUpdateRequest,
-    _current_user: dict[str, Any] = Depends(get_current_user_or_guest),
+    _current_user: dict[str, Any] = Depends(get_current_user),
 ) -> ShipmentSummaryOut:
     shipment = query_one(
         """
@@ -958,7 +952,10 @@ def update_shipment_stops(
 
 
 @app.get("/api/shipments/{shipment_id}", response_model=ShipmentDetailOut)
-def get_shipment_detail(shipment_id: str) -> ShipmentDetailOut:
+def get_shipment_detail(
+    shipment_id: str,
+    _current_user: dict[str, Any] = Depends(get_current_user),
+) -> ShipmentDetailOut:
     shipment = query_one(
         """
         SELECT id, title, vehicle_id, status, alignment_locked, assigned_sender_uid, assigned_receiver_uid,
@@ -1042,7 +1039,10 @@ def get_shipment_detail(shipment_id: str) -> ShipmentDetailOut:
 # ---------------------------------------------------------------------------
 
 @app.post("/api/cargo/parse-text", response_model=CargoParseResponse)
-def parse_cargo_text(payload: ParseTextRequest) -> CargoParseResponse:
+def parse_cargo_text(
+    payload: ParseTextRequest,
+    _current_user: dict[str, Any] = Depends(get_current_user),
+) -> CargoParseResponse:
     print(f"[API /api/cargo/parse-text] raw_text_len={len(payload.raw_text)}", flush=True)
     try:
         return parse_natural_language_text(payload.raw_text)
@@ -1054,7 +1054,10 @@ def parse_cargo_text(payload: ParseTextRequest) -> CargoParseResponse:
 
 
 @app.post("/api/cargo/parse-file", response_model=CargoParseResponse)
-async def parse_cargo_file(file: UploadFile = File(...)) -> CargoParseResponse:
+async def parse_cargo_file(
+    file: UploadFile = File(...),
+    _current_user: dict[str, Any] = Depends(get_current_user),
+) -> CargoParseResponse:
     filename = file.filename or "upload"
     lower_name = filename.lower()
     file_bytes = await file.read()
@@ -1090,7 +1093,7 @@ async def parse_cargo_file(file: UploadFile = File(...)) -> CargoParseResponse:
 def bulk_create_packages(
     shipment_id: str,
     payload: BulkPackagesRequest,
-    current_user: dict[str, Any] = Depends(get_current_user_or_guest),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> BulkPackagesResponse:
     shipment = query_one(
         "SELECT id, assigned_sender_uid, assigned_receiver_uid, total_stops, stops_json FROM shipments WHERE id = ?",
@@ -1212,6 +1215,7 @@ def bulk_create_packages(
 def optimize_shipment_load(
     shipment_id: str,
     payload: OptimizeRequest,
+    _current_user: dict[str, Any] = Depends(get_current_user),
 ) -> OptimizeResponse:
     shipment = query_one(
         "SELECT id, alignment_locked FROM shipments WHERE id = ?",
@@ -1357,6 +1361,7 @@ def optimize_shipment_load(
 def finalize_shipment_alignment(
     shipment_id: str,
     payload: FinalizeAlignmentRequest | None = None,
+    _current_user: dict[str, Any] = Depends(get_current_user),
 ) -> FinalizeAlignmentResponse:
     shipment = query_one(
         "SELECT id, vehicle_id, assigned_sender_uid, assigned_receiver_uid FROM shipments WHERE id = ?",
@@ -1549,7 +1554,10 @@ def finalize_shipment_alignment(
 
 
 @app.post("/api/shipments/{shipment_id}/unlock-alignment")
-def unlock_shipment_alignment(shipment_id: str) -> dict[str, object]:
+def unlock_shipment_alignment(
+    shipment_id: str,
+    _current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, object]:
     shipment = query_one("SELECT id FROM shipments WHERE id = ?", [shipment_id])
     if not shipment:
         raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
@@ -1594,7 +1602,7 @@ def download_package_qr_label(package_id: str) -> Response:
 @app.post("/api/scans/verify", response_model=VerifyScanResponse)
 def verify_signed_qr_scan(
     payload: VerifyScanV2Request,
-    current_user: dict[str, Any] = Depends(get_current_user_or_guest),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> VerifyScanResponse:
     cp_norm = payload.checkpoint.strip().lower()
     # For intermediate hub checkpoints (warehouse_in / loaded / transit / unloaded), enforce role RBAC up front;
@@ -1735,14 +1743,13 @@ def verify_signed_qr_scan(
         pkg_receiver_uid = ""
 
     if cp_norm in ("depart", "collected", "collection"):
-        if not (current_user.get("id") == GUEST_USER_ID and not pkg_sender_uid):
-            if not pkg_sender_uid or actor_uid != pkg_sender_uid:
-                deny_note = (
-                    f"Depart scan denied: assigned to Sender UID {pkg_sender_uid}, "
-                    f"but scanned by UID {actor_uid}"
-                )
-                _insert_scan_event(pkg["id"], "unauthorized_sender", "open", deny_note)
-                raise HTTPException(status_code=403, detail=deny_note)
+        if not pkg_sender_uid or actor_uid != pkg_sender_uid:
+            deny_note = (
+                f"Depart scan denied: assigned to Sender UID {pkg_sender_uid}, "
+                f"but scanned by UID {actor_uid}"
+            )
+            _insert_scan_event(pkg["id"], "unauthorized_sender", "open", deny_note)
+            raise HTTPException(status_code=403, detail=deny_note)
 
     if cp_norm in ("delivered", "received"):
         # When Receiver UID is left blank/optional (cargo/warehouse delivery), allow authorized user verification cleanly.
@@ -1835,7 +1842,10 @@ def verify_signed_qr_scan(
 
 
 @app.get("/api/shipments/{shipment_id}/custody", response_model=CustodyResponse)
-def get_shipment_custody(shipment_id: str) -> CustodyResponse:
+def get_shipment_custody(
+    shipment_id: str,
+    _current_user: dict[str, Any] = Depends(get_current_user),
+) -> CustodyResponse:
     shipment = query_one("SELECT id, total_stops, stops_json FROM shipments WHERE id = ?", [shipment_id])
     if not shipment:
         raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
@@ -1891,7 +1901,7 @@ def get_shipment_custody(shipment_id: str) -> CustodyResponse:
 def update_discrepancy_review_status(
     event_id: str,
     payload: DiscrepancyReviewUpdateRequest,
-    _current_user: dict[str, Any] = Depends(get_current_user_or_guest),
+    _current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, str]:
     clean_id = event_id.removeprefix("DISC-")
     ev = query_one("SELECT id FROM scan_events WHERE id = ?", [clean_id])
@@ -1906,7 +1916,11 @@ def update_discrepancy_review_status(
 
 
 @app.patch("/api/packages/{package_id}", response_model=PackageOut)
-def update_package(package_id: str, payload: PackageUpdateRequest) -> PackageOut:
+def update_package(
+    package_id: str,
+    payload: PackageUpdateRequest,
+    _current_user: dict[str, Any] = Depends(get_current_user),
+) -> PackageOut:
     pkg = query_one("SELECT * FROM packages WHERE id = ?", [package_id])
     if not pkg:
         raise HTTPException(status_code=404, detail=f"Package '{package_id}' not found.")
@@ -1935,7 +1949,10 @@ def update_package(package_id: str, payload: PackageUpdateRequest) -> PackageOut
 
 
 @app.delete("/api/packages/{package_id}")
-def delete_package(package_id: str) -> dict[str, str]:
+def delete_package(
+    package_id: str,
+    _current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, str]:
     pkg = query_one("SELECT id FROM packages WHERE id = ?", [package_id])
     if not pkg:
         raise HTTPException(status_code=404, detail=f"Package '{package_id}' not found.")
@@ -1954,6 +1971,7 @@ def delete_package(package_id: str) -> dict[str, str]:
 def recommend_vehicle_for_shipment(
     shipment_id: str,
     payload: RecommendVehicleRequest | None = None,
+    _current_user: dict[str, Any] = Depends(get_current_user),
 ) -> list[VehicleRecommendationOut]:
     shipment = query_one("SELECT id FROM shipments WHERE id = ?", [shipment_id])
     if not shipment:
@@ -2074,7 +2092,10 @@ def recommend_vehicle_for_shipment(
 
 
 @app.get("/api/shipments/{shipment_id}/export/manifest-csv")
-def export_shipment_manifest_csv(shipment_id: str) -> Response:
+def export_shipment_manifest_csv(
+    shipment_id: str,
+    _current_user: dict[str, Any] = Depends(get_current_user),
+) -> Response:
     shipment = query_one("SELECT id FROM shipments WHERE id = ?", [shipment_id])
     if not shipment:
         raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
@@ -2114,16 +2135,7 @@ def export_shipment_manifest_csv(shipment_id: str) -> Response:
         ]
     )
     for p in pkg_rows:
-        sender_name = (
-            users_by_id[p["sender_id"]]["organization"]
-            if p["sender_id"] in users_by_id
-            else p["sender_id"]
-        )
-        receiver_name = (
-            users_by_id[p["receiver_id"]]["organization"]
-            if p["receiver_id"] in users_by_id
-            else p["receiver_id"]
-        )
+        sender_name, receiver_name, _, _ = _resolve_party_names(p, users_by_id)
         writer.writerow(
             [
                 p["load_step"] if p.get("load_step") is not None else "",
@@ -2157,7 +2169,10 @@ def export_shipment_manifest_csv(shipment_id: str) -> Response:
 
 
 @app.get("/api/shipments/{shipment_id}/export/audit-csv")
-def export_shipment_audit_csv(shipment_id: str) -> Response:
+def export_shipment_audit_csv(
+    shipment_id: str,
+    _current_user: dict[str, Any] = Depends(get_current_user),
+) -> Response:
     shipment = query_one("SELECT id FROM shipments WHERE id = ?", [shipment_id])
     if not shipment:
         raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")

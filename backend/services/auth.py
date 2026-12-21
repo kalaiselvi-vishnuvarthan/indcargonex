@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
-import os
 import re
 import secrets
 import smtplib
@@ -13,7 +12,7 @@ import jwt
 from passlib.context import CryptContext
 
 from config import SECRET_KEY, SMTP_APP_PASSWORD, SMTP_EMAIL, get_google_client_id
-from database import execute, query_one
+from database import query_one
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -22,11 +21,6 @@ ACCESS_TOKEN_EXPIRE_HOURS = 24
 
 VALID_ROLES = {"member", "sender", "warehouse", "transporter", "receiver"}
 UID_PATTERN = re.compile(r"^[1-9]\d{9}$")
-
-# TODO: Set ALLOW_GUEST_BYPASS=false (and BYPASS_AUTH=false in src/App.tsx) once done testing to enforce strict JWT auth on all endpoints.
-ALLOW_GUEST_BYPASS: bool = os.getenv("ALLOW_GUEST_BYPASS", "true").strip().lower() != "false"
-GUEST_USER_ID = "USR-GUEST"
-GUEST_USER_UID = "0000000000"
 
 SUPPORTED_CHECKPOINTS: set[str] = {
     "depart",
@@ -44,10 +38,7 @@ SUPPORTED_CHECKPOINTS: set[str] = {
 def is_valid_10_digit_uid(uid: str | None) -> bool:
     if not uid:
         return False
-    cleaned = uid.strip()
-    if ALLOW_GUEST_BYPASS and cleaned == GUEST_USER_UID:
-        return True
-    return bool(UID_PATTERN.match(cleaned))
+    return bool(UID_PATTERN.match(uid.strip()))
 
 
 def generate_unique_10_digit_uid() -> str:
@@ -176,62 +167,6 @@ def get_current_user(authorization: str | None = Header(default=None)) -> dict[s
     if not user:
         raise HTTPException(status_code=401, detail="Authenticated user not found.")
     return user
-
-
-def ensure_guest_user() -> dict[str, Any]:
-    existing = query_one(
-        """
-        SELECT id, uid, name, email, organization, role, auth_provider, email_verified, created_at
-        FROM users
-        WHERE id = ? OR uid = ?
-        """,
-        [GUEST_USER_ID, GUEST_USER_UID],
-    )
-    if existing:
-        return existing
-
-    now_iso = datetime.now(timezone.utc).isoformat()
-    execute(
-        """
-        INSERT OR IGNORE INTO users (
-            id, uid, name, email, organization, role, auth_provider, email_verified, password_hash, created_at
-        ) VALUES (?, ?, 'Guest User', 'guest@local.test', 'Local Test', 'warehouse', 'guest', 1, NULL, ?)
-        """,
-        [GUEST_USER_ID, GUEST_USER_UID, now_iso],
-    )
-    created = query_one(
-        """
-        SELECT id, uid, name, email, organization, role, auth_provider, email_verified, created_at
-        FROM users
-        WHERE id = ?
-        """,
-        [GUEST_USER_ID],
-    )
-    if created:
-        return created
-    return {
-        "id": GUEST_USER_ID,
-        "uid": GUEST_USER_UID,
-        "name": "Guest User",
-        "email": "guest@local.test",
-        "organization": "Local Test",
-        "role": "warehouse",
-        "auth_provider": "guest",
-        "email_verified": 1,
-        "created_at": now_iso,
-    }
-
-
-def get_current_user_or_guest(authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    """Authenticate Bearer JWT when provided, or return guest session while ALLOW_GUEST_BYPASS is enabled."""
-    if authorization and authorization.lower().startswith("bearer "):
-        return get_current_user(authorization)
-    if ALLOW_GUEST_BYPASS:
-        return ensure_guest_user()
-    raise HTTPException(
-        status_code=401,
-        detail="Missing or invalid Bearer authentication token.",
-    )
 
 
 def enforce_checkpoint_rbac(_role: str, checkpoint: str) -> None:

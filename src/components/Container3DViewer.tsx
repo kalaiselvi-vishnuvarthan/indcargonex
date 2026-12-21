@@ -84,19 +84,19 @@ const CameraRig: React.FC<CameraRigProps> = ({ preset, presetTick, vehicle }) =>
     const H = vehicle.heightCm / 100
     const maxDim = Math.max(L, W, H)
 
-    let pos: [number, number, number] = [maxDim * 1.1, maxDim * 0.85, maxDim * 1.15]
+    let pos: [number, number, number] = [maxDim * 0.98, maxDim * 0.72, maxDim * 1.02]
     if (preset === 'side') {
-      pos = [maxDim * 1.45, H * 0.75, 0.01]
+      pos = [maxDim * 1.52, H * 0.62, 0.01]
     } else if (preset === 'top') {
-      pos = [0.01, maxDim * 1.65, 0.01]
+      pos = [0.01, maxDim * 1.6, 0.01]
     } else if (preset === 'rear') {
-      pos = [0, H * 0.7, L / 2 + maxDim * 1.15]
+      pos = [0, H * 0.68, L / 2 + maxDim * 1.12]
     }
 
     camera.position.set(pos[0], pos[1], pos[2])
-    camera.lookAt(0, H / 2, 0)
+    camera.lookAt(0, H * 0.42, 0)
     if (controlsRef.current) {
-      controlsRef.current.target.set(0, H / 2, 0)
+      controlsRef.current.target.set(0, H * 0.42, 0)
       controlsRef.current.update()
     }
   }, [preset, presetTick, vehicle, camera])
@@ -415,11 +415,11 @@ export const Container3DViewer: React.FC<Container3DViewerProps> = ({
       </div>
 
       {/* Three.js Studio Canvas */}
-      <div className="relative min-h-[340px] flex-1">
+      <div className="relative h-[320px] sm:h-[360px] lg:h-auto lg:min-h-[280px] lg:flex-1">
         <Canvas
           shadows
           dpr={[1, 2]}
-          camera={{ position: [4.8, 3.6, 4.8], fov: 42, near: 0.1, far: 100 }}
+          camera={{ position: [4.2, 3.1, 4.4], fov: 40, near: 0.1, far: 100 }}
         >
           <color attach="background" args={['#F1F5F9']} />
           <ambientLight intensity={0.75} />
@@ -487,14 +487,14 @@ export const Container3DViewer: React.FC<Container3DViewerProps> = ({
               <Edges color="#334155" threshold={15} />
             </mesh>
 
-            {/* Floating Cab & Rear Door Html Labels (positioned below container floor edge so boxes stay clear) */}
-            <Html position={[0, -0.1, -V_L / 2 - 0.34]} center distanceFactor={6}>
-              <div className="pointer-events-none rounded border border-[#FED7AA] bg-[#FFF7ED]/95 px-1.5 py-0.5 font-mono text-[9px] font-semibold whitespace-nowrap text-[#C2410C]">
+            {/* Compact Cab & Rear Door Html Pills (fixed screen scale so they never clip or overlap boxes) */}
+            <Html position={[0, 0.18, -V_L / 2 - 0.45]} center zIndexRange={[10, 0]}>
+              <div className="pointer-events-none rounded border border-[#FED7AA] bg-[#FFF7ED]/95 px-2 py-0.5 font-mono text-[10px] font-semibold whitespace-nowrap text-[#C2410C]">
                 CAB · Front (Stop {maxStop})
               </div>
             </Html>
-            <Html position={[0, -0.1, V_L / 2 + 0.34]} center distanceFactor={6}>
-              <div className="pointer-events-none rounded border border-[#BFDBFE] bg-[#EFF6FF]/95 px-1.5 py-0.5 font-mono text-[9px] font-semibold whitespace-nowrap text-[#1D4ED8]">
+            <Html position={[0, -0.06, V_L / 2 + 0.48]} center zIndexRange={[10, 0]}>
+              <div className="pointer-events-none rounded border border-[#BFDBFE] bg-[#EFF6FF]/95 px-2 py-0.5 font-mono text-[10px] font-semibold whitespace-nowrap text-[#1D4ED8]">
                 REAR DOOR · Unload First (Stop 1)
               </div>
             </Html>

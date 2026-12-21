@@ -215,9 +215,9 @@ export const CustodyAlertsPage: React.FC<CustodyAlertsPageProps> = ({
                 className="rounded-lg border border-[#E2E8F0] bg-white p-5"
               >
                 <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="space-y-2">
+                  <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-[#64748B]">
+                      <span className="font-mono text-xs font-semibold break-all text-[#64748B]">
                         {alert.id}
                       </span>
                       <span
@@ -241,7 +241,7 @@ export const CustodyAlertsPage: React.FC<CustodyAlertsPageProps> = ({
                       >
                         {alert.status.replace('_', ' ')}
                       </span>
-                      <span className="font-mono text-xs font-semibold text-[#0F172A]">
+                      <span className="font-mono text-xs font-semibold break-all text-[#0F172A]">
                         {alert.packageId}
                       </span>
                       {alert.expectedStop && (
@@ -249,7 +249,14 @@ export const CustodyAlertsPage: React.FC<CustodyAlertsPageProps> = ({
                       )}
                     </div>
 
-                    <h3 className="text-sm font-semibold text-[#0F172A]">{alert.title}</h3>
+                    <h3 className="text-sm font-semibold break-words text-[#0F172A]">
+                      {alert.title}
+                    </h3>
+                    {alert.qrToken && alert.qrToken !== alert.packageId && (
+                      <div className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 font-mono text-[11px] break-all text-[#475569]">
+                        Token: {alert.qrToken}
+                      </div>
+                    )}
                     <p className="max-w-3xl text-xs leading-relaxed text-[#475569]">
                       {alert.description}
                     </p>
