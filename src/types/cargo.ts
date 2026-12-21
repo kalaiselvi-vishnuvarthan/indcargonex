@@ -30,7 +30,15 @@ export type CheckpointStage =
   | 'received'
   | 'delivered'
 
-export type VehicleId = 'tata-ace' | 'eicher-14ft' | 'container-20ft'
+export type VehicleId = 'tata-ace' | 'eicher-14ft' | 'container-20ft' | 'custom'
+
+export interface CustomVehicleSpec {
+  name: string
+  lengthCm: number
+  widthCm: number
+  heightCm: number
+  maxPayloadKg: number
+}
 
 export interface VehiclePreset {
   id: VehicleId
@@ -205,6 +213,7 @@ export interface ShipmentSummary {
   containerCount?: number
   stopsConfig: StopConfig[]
   vehicleId: VehicleId
+  customVehicle?: CustomVehicleSpec | null
   alignmentLocked: boolean
   assignedSenderUid?: string | null
   assignedReceiverUid?: string | null

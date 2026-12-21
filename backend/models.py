@@ -48,6 +48,11 @@ class Shipment(Base):
     assigned_receiver_uid: Mapped[str | None] = mapped_column(String(10), nullable=True)
     total_stops: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     container_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    custom_vehicle_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    custom_length_cm: Mapped[float | None] = mapped_column(Float, nullable=True)
+    custom_width_cm: Mapped[float | None] = mapped_column(Float, nullable=True)
+    custom_height_cm: Mapped[float | None] = mapped_column(Float, nullable=True)
+    custom_max_payload_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
     stops_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     finalized_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, default=None

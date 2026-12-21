@@ -215,6 +215,14 @@ class StopCountOut(BaseModel):
     missing: int
 
 
+class CustomVehicleSpec(BaseModel):
+    name: str = Field(default="Custom Container", min_length=1, max_length=120)
+    length_cm: float = Field(gt=0, le=5000)
+    width_cm: float = Field(gt=0, le=2000)
+    height_cm: float = Field(gt=0, le=2000)
+    max_payload_kg: float = Field(gt=0, le=200000)
+
+
 class ShipmentSummaryOut(BaseModel):
     id: str
     title: str
@@ -226,6 +234,7 @@ class ShipmentSummaryOut(BaseModel):
     assigned_receiver_uid: str | None = None
     total_stops: int = 1
     container_count: int = 1
+    custom_vehicle: CustomVehicleSpec | None = None
     stops_config: list[StopConfigItem] = Field(default_factory=list)
     created_at: datetime
     package_count: int
@@ -242,6 +251,7 @@ class ShipmentDetailOut(BaseModel):
     assigned_receiver_uid: str | None = None
     total_stops: int = 1
     container_count: int = 1
+    custom_vehicle: CustomVehicleSpec | None = None
     stops_config: list[StopConfigItem] = Field(default_factory=list)
     created_at: datetime
     vehicle: VehicleOut
@@ -253,6 +263,7 @@ class ShipmentDetailOut(BaseModel):
 class ShipmentCreateRequest(BaseModel):
     title: str = Field(min_length=1)
     vehicle_id: str = "eicher-14ft"
+    custom_vehicle: CustomVehicleSpec | None = None
     assigned_sender_uid: str | None = None
     assigned_receiver_uid: str | None = None
     total_stops: int = Field(default=1, ge=1, le=50)
@@ -274,6 +285,12 @@ class FinalizeAlignmentBoxInput(BaseModel):
 class FinalizeAlignmentRequest(BaseModel):
     vehicle_id: str
     container_count: int = Field(default=1, ge=1, le=20)
+    custom_vehicle: CustomVehicleSpec | None = None
+    name: str | None = None
+    length_cm: float | None = Field(default=None, gt=0)
+    width_cm: float | None = Field(default=None, gt=0)
+    height_cm: float | None = Field(default=None, gt=0)
+    max_payload_kg: float | None = Field(default=None, gt=0)
     placed_boxes: list[FinalizeAlignmentBoxInput] = Field(default_factory=list)
     assigned_sender_uid: str | None = None
     assigned_receiver_uid: str | None = None
@@ -300,6 +317,12 @@ class OptimizeRequest(BaseModel):
     vehicle_id: str
     packages: list[OptimizePackageOverride] | None = None
     min_containers: int = Field(default=1, ge=1, le=20)
+    custom_vehicle: CustomVehicleSpec | None = None
+    name: str | None = None
+    length_cm: float | None = Field(default=None, gt=0)
+    width_cm: float | None = Field(default=None, gt=0)
+    height_cm: float | None = Field(default=None, gt=0)
+    max_payload_kg: float | None = Field(default=None, gt=0)
 
 
 class OptimizePlacedBoxOut(BaseModel):

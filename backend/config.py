@@ -1,6 +1,5 @@
 from pathlib import Path
 import os
-import secrets
 from dotenv import dotenv_values, load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -17,7 +16,10 @@ GEMINI_MODEL: str = (
     or "gemini-3.5-flash-lite"
 )
 
-SECRET_KEY: str = os.getenv("SECRET_KEY", "").strip() or secrets.token_hex(32)
+SECRET_KEY: str = (
+    os.getenv("SECRET_KEY", "").strip()
+    or "indcargonex-local-dev-secret-key-2026-deterministic"
+)
 
 GOOGLE_CLIENT_ID: str = os.getenv("GOOGLE_CLIENT_ID", "").strip()
 

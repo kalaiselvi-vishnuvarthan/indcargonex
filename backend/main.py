@@ -34,6 +34,7 @@ from schemas import (
     CargoParseResponse,
     CustodyResponse,
     CustodyStopSummaryOut,
+    CustomVehicleSpec,
     DiscrepancyItemOut,
     DiscrepancyReviewUpdateRequest,
     FinalizeAlignmentRequest,
@@ -817,8 +818,95 @@ def get_me(current_user: dict[str, Any] = Depends(get_current_user)) -> AuthUser
 
 @app.get("/api/vehicles", response_model=list[VehicleOut])
 def list_vehicles() -> list[VehicleOut]:
-    rows = query_all("SELECT id, name, length_cm, width_cm, height_cm, max_payload_kg FROM vehicles")
+    rows = query_all(
+        "SELECT id, name, length_cm, width_cm, height_cm, max_payload_kg FROM vehicles WHERE id != 'custom'"
+    )
     return [VehicleOut(**r) for r in rows]
+
+
+def _custom_spec_from_row(s: dict[str, Any]) -> CustomVehicleSpec | None:
+    if s.get("vehicle_id") != "custom":
+        return None
+    l_cm = s.get("custom_length_cm")
+    w_cm = s.get("custom_width_cm")
+    h_cm = s.get("custom_height_cm")
+    p_kg = s.get("custom_max_payload_kg")
+    if l_cm and w_cm and h_cm and p_kg:
+        return CustomVehicleSpec(
+            name=str(s.get("custom_vehicle_name") or "Custom Container"),
+            length_cm=float(l_cm),
+            width_cm=float(w_cm),
+            height_cm=float(h_cm),
+            max_payload_kg=float(p_kg),
+        )
+    return None
+
+
+def _resolve_vehicle_for_op(
+    target_vehicle_id: str,
+    payload: Any | None,
+    shipment_row: dict[str, Any] | None = None,
+) -> tuple[VehicleBounds, CustomVehicleSpec | None]:
+    explicit_custom = getattr(payload, "custom_vehicle", None) if payload else None
+    if explicit_custom is None and payload is not None:
+        p_l = getattr(payload, "length_cm", None)
+        p_w = getattr(payload, "width_cm", None)
+        p_h = getattr(payload, "height_cm", None)
+        p_wt = getattr(payload, "max_payload_kg", None)
+        if p_l and p_w and p_h and p_wt:
+            explicit_custom = CustomVehicleSpec(
+                name=(getattr(payload, "name", None) or "Custom Container").strip() or "Custom Container",
+                length_cm=float(p_l),
+                width_cm=float(p_w),
+                height_cm=float(p_h),
+                max_payload_kg=float(p_wt),
+            )
+
+    if target_vehicle_id == "custom" or explicit_custom is not None:
+        execute(
+            "INSERT OR IGNORE INTO vehicles (id, name, length_cm, width_cm, height_cm, max_payload_kg) VALUES ('custom', 'Custom Container', 300.0, 180.0, 180.0, 1500.0)",
+            [],
+        )
+        spec = (
+            explicit_custom
+            or (_custom_spec_from_row(shipment_row) if shipment_row else None)
+            or CustomVehicleSpec(
+                name="Custom Container",
+                length_cm=300.0,
+                width_cm=180.0,
+                height_cm=180.0,
+                max_payload_kg=1500.0,
+            )
+        )
+        return (
+            VehicleBounds(
+                id="custom",
+                name=spec.name,
+                length_cm=float(spec.length_cm),
+                width_cm=float(spec.width_cm),
+                height_cm=float(spec.height_cm),
+                max_payload_kg=float(spec.max_payload_kg),
+            ),
+            spec,
+        )
+
+    vehicle = query_one(
+        "SELECT id, name, length_cm, width_cm, height_cm, max_payload_kg FROM vehicles WHERE id = ?",
+        [target_vehicle_id],
+    )
+    if not vehicle:
+        raise HTTPException(status_code=404, detail=f"Vehicle '{target_vehicle_id}' not found.")
+    return (
+        VehicleBounds(
+            id=vehicle["id"],
+            name=vehicle["name"],
+            length_cm=float(vehicle["length_cm"]),
+            width_cm=float(vehicle["width_cm"]),
+            height_cm=float(vehicle["height_cm"]),
+            max_payload_kg=float(vehicle["max_payload_kg"]),
+        ),
+        None,
+    )
 
 
 @app.get("/api/shipments", response_model=list[ShipmentSummaryOut])
@@ -833,7 +921,9 @@ def list_shipments(
         """
         SELECT s.id, s.title, s.vehicle_id, v.name AS vehicle_name, s.status, s.alignment_locked,
                s.created_by_uid, s.assigned_sender_uid, s.assigned_receiver_uid,
-               s.total_stops, s.container_count, s.stops_json, s.created_at
+               s.total_stops, s.container_count,
+               s.custom_vehicle_name, s.custom_length_cm, s.custom_width_cm, s.custom_height_cm, s.custom_max_payload_kg,
+               s.stops_json, s.created_at
         FROM shipments s
         LEFT JOIN vehicles v ON v.id = s.vehicle_id
         ORDER BY s.created_at DESC
@@ -864,18 +954,20 @@ def list_shipments(
         for vp in visible_pkgs:
             k = str(vp["stop_number"])
             sc[k] = sc.get(k, 0) + 1
+        c_spec = _custom_spec_from_row(s)
         out.append(
             ShipmentSummaryOut(
                 id=s["id"],
                 title=s["title"],
                 vehicle_id=s["vehicle_id"],
-                vehicle_name=s.get("vehicle_name") or s["vehicle_id"],
+                vehicle_name=(c_spec.name if c_spec else s.get("vehicle_name") or s["vehicle_id"]),
                 status=s["status"],
                 alignment_locked=bool(s["alignment_locked"]),
                 assigned_sender_uid=s.get("assigned_sender_uid"),
                 assigned_receiver_uid=s.get("assigned_receiver_uid"),
                 total_stops=len(cfg),
                 container_count=max(1, int(s.get("container_count") or 1)),
+                custom_vehicle=c_spec,
                 stops_config=cfg,
                 created_at=_parse_iso_dt(s["created_at"]),
                 package_count=len(visible_pkgs),
@@ -890,9 +982,7 @@ def create_shipment(
     payload: ShipmentCreateRequest,
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> ShipmentSummaryOut:
-    vehicle = query_one("SELECT id, name FROM vehicles WHERE id = ?", [payload.vehicle_id])
-    if not vehicle:
-        raise HTTPException(status_code=404, detail=f"Vehicle '{payload.vehicle_id}' not found.")
+    veh_bounds, c_spec = _resolve_vehicle_for_op(payload.vehicle_id, payload)
 
     users_by_uid = _load_users_by_uid_map()
     s_uid = payload.assigned_sender_uid.strip() if payload.assigned_sender_uid else None
@@ -936,23 +1026,40 @@ def create_shipment(
         INSERT INTO shipments (
             id, title, vehicle_id, status, alignment_locked, created_by_uid,
             assigned_sender_uid, assigned_receiver_uid, total_stops, container_count,
+            custom_vehicle_name, custom_length_cm, custom_width_cm, custom_height_cm, custom_max_payload_kg,
             stops_json, finalized_at, created_at
-        ) VALUES (?, ?, ?, 'draft', 0, ?, ?, ?, ?, 1, ?, NULL, ?)
+        ) VALUES (?, ?, ?, 'draft', 0, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, NULL, ?)
         """,
-        [new_id, full_title, vehicle["id"], creator_uid, s_uid, r_uid, total_stops, stops_json_str, now_iso],
+        [
+            new_id,
+            full_title,
+            veh_bounds.id,
+            creator_uid,
+            s_uid,
+            r_uid,
+            total_stops,
+            c_spec.name if c_spec else None,
+            c_spec.length_cm if c_spec else None,
+            c_spec.width_cm if c_spec else None,
+            c_spec.height_cm if c_spec else None,
+            c_spec.max_payload_kg if c_spec else None,
+            stops_json_str,
+            now_iso,
+        ],
     )
 
     return ShipmentSummaryOut(
         id=new_id,
         title=full_title,
-        vehicle_id=vehicle["id"],
-        vehicle_name=vehicle["name"],
+        vehicle_id=veh_bounds.id,
+        vehicle_name=veh_bounds.name,
         status="draft",
         alignment_locked=False,
         assigned_sender_uid=s_uid,
         assigned_receiver_uid=r_uid,
         total_stops=total_stops,
         container_count=1,
+        custom_vehicle=c_spec,
         stops_config=stops_cfg,
         created_at=_parse_iso_dt(now_iso),
         package_count=0,
@@ -1006,6 +1113,7 @@ def update_shipment_stops(
         assigned_receiver_uid=shipment.get("assigned_receiver_uid"),
         total_stops=total_stops,
         container_count=max(1, int(shipment.get("container_count") or 1)),
+        custom_vehicle=c_spec,
         stops_config=stops_cfg,
         created_at=_parse_iso_dt(shipment["created_at"]),
         package_count=len(pkg_rows),
@@ -1022,12 +1130,15 @@ def get_shipment_detail(
         shipment_id, current_user, require_owner=False
     )
 
-    vehicle = query_one(
-        "SELECT id, name, length_cm, width_cm, height_cm, max_payload_kg FROM vehicles WHERE id = ?",
-        [shipment["vehicle_id"]],
-    )
-    if not vehicle:
-        raise HTTPException(status_code=404, detail=f"Vehicle '{shipment['vehicle_id']}' not found.")
+    veh_bounds, c_spec = _resolve_vehicle_for_op(shipment["vehicle_id"], None, shipment)
+    vehicle = {
+        "id": veh_bounds.id,
+        "name": veh_bounds.name,
+        "length_cm": veh_bounds.length_cm,
+        "width_cm": veh_bounds.width_cm,
+        "height_cm": veh_bounds.height_cm,
+        "max_payload_kg": veh_bounds.max_payload_kg,
+    }
 
     users_by_id = _load_users_map()
     all_events = query_all(
@@ -1083,6 +1194,7 @@ def get_shipment_detail(
         assigned_receiver_uid=shipment.get("assigned_receiver_uid"),
         total_stops=total_stops,
         container_count=max(1, int(shipment.get("container_count") or 1)),
+        custom_vehicle=c_spec,
         stops_config=stops_cfg,
         created_at=_parse_iso_dt(shipment["created_at"]),
         vehicle=VehicleOut(**vehicle),
@@ -1276,21 +1388,8 @@ def optimize_shipment_load(
         shipment_id, current_user, require_owner=True
     )
 
-    vehicle = query_one(
-        "SELECT id, name, length_cm, width_cm, height_cm, max_payload_kg FROM vehicles WHERE id = ?",
-        [payload.vehicle_id],
-    )
-    if not vehicle:
-        raise HTTPException(status_code=404, detail=f"Vehicle '{payload.vehicle_id}' not found.")
-
-    veh_bounds = VehicleBounds(
-        id=vehicle["id"],
-        name=vehicle["name"],
-        length_cm=float(vehicle["length_cm"]),
-        width_cm=float(vehicle["width_cm"]),
-        height_cm=float(vehicle["height_cm"]),
-        max_payload_kg=float(vehicle["max_payload_kg"]),
-    )
+    veh_bounds, c_spec = _resolve_vehicle_for_op(payload.vehicle_id, payload, shipment)
+    target_veh_id = "custom" if c_spec is not None else veh_bounds.id
 
     users_by_id = _load_users_map()
 
@@ -1349,18 +1448,25 @@ def optimize_shipment_load(
     is_locked = bool(shipment["alignment_locked"])
 
     stmts: list[tuple[str, list[Any]]] = []
+    custom_cols = [
+        c_spec.name if c_spec else None,
+        c_spec.length_cm if c_spec else None,
+        c_spec.width_cm if c_spec else None,
+        c_spec.height_cm if c_spec else None,
+        c_spec.max_payload_kg if c_spec else None,
+    ]
     if not is_locked:
         stmts.append(
             (
-                "UPDATE shipments SET vehicle_id = ?, container_count = ?, status = 'draft', finalized_at = NULL WHERE id = ?",
-                [vehicle["id"], c_count, shipment_id],
+                "UPDATE shipments SET vehicle_id = ?, container_count = ?, custom_vehicle_name = ?, custom_length_cm = ?, custom_width_cm = ?, custom_height_cm = ?, custom_max_payload_kg = ?, status = 'draft', finalized_at = NULL WHERE id = ?",
+                [target_veh_id, c_count, *custom_cols, shipment_id],
             )
         )
     else:
         stmts.append(
             (
-                "UPDATE shipments SET vehicle_id = ?, container_count = ? WHERE id = ?",
-                [vehicle["id"], c_count, shipment_id],
+                "UPDATE shipments SET vehicle_id = ?, container_count = ?, custom_vehicle_name = ?, custom_length_cm = ?, custom_width_cm = ?, custom_height_cm = ?, custom_max_payload_kg = ? WHERE id = ?",
+                [target_veh_id, c_count, *custom_cols, shipment_id],
             )
         )
 
@@ -1442,12 +1548,8 @@ def finalize_shipment_alignment(
     )
 
     target_vehicle_id = payload.vehicle_id if payload else shipment["vehicle_id"]
-    vehicle = query_one(
-        "SELECT id, name, length_cm, width_cm, height_cm, max_payload_kg FROM vehicles WHERE id = ?",
-        [target_vehicle_id],
-    )
-    if not vehicle:
-        raise HTTPException(status_code=404, detail=f"Vehicle '{target_vehicle_id}' not found.")
+    veh_bounds, c_spec = _resolve_vehicle_for_op(target_vehicle_id, payload, shipment)
+    final_veh_id = "custom" if c_spec is not None else veh_bounds.id
 
     if not pkg_rows:
         raise HTTPException(
@@ -1461,14 +1563,6 @@ def finalize_shipment_alignment(
         int((payload.container_count if payload else None) or shipment.get("container_count") or 1),
     )
     if not placed_map:
-        veh_bounds = VehicleBounds(
-            id=vehicle["id"],
-            name=vehicle["name"],
-            length_cm=float(vehicle["length_cm"]),
-            width_cm=float(vehicle["width_cm"]),
-            height_cm=float(vehicle["height_cm"]),
-            max_payload_kg=float(vehicle["max_payload_kg"]),
-        )
         boxes = [
             OptimizerBoxInput(
                 id=p["id"],
@@ -1517,12 +1611,25 @@ def finalize_shipment_alignment(
             """
             UPDATE shipments
             SET vehicle_id = ?, alignment_locked = 1, status = 'finalized', container_count = ?,
+                custom_vehicle_name = ?, custom_length_cm = ?, custom_width_cm = ?, custom_height_cm = ?, custom_max_payload_kg = ?,
                 assigned_sender_uid = COALESCE(?, assigned_sender_uid),
                 assigned_receiver_uid = COALESCE(?, assigned_receiver_uid),
                 finalized_at = ?
             WHERE id = ?
             """,
-            [vehicle["id"], final_container_count, override_s_uid, override_r_uid, now_iso, shipment_id],
+            [
+                final_veh_id,
+                final_container_count,
+                c_spec.name if c_spec else None,
+                c_spec.length_cm if c_spec else None,
+                c_spec.width_cm if c_spec else None,
+                c_spec.height_cm if c_spec else None,
+                c_spec.max_payload_kg if c_spec else None,
+                override_s_uid,
+                override_r_uid,
+                now_iso,
+                shipment_id,
+            ],
         )
     ]
 
@@ -2050,6 +2157,7 @@ def recommend_vehicle_for_shipment(
         """
         SELECT id, name, length_cm, width_cm, height_cm, max_payload_kg
         FROM vehicles
+        WHERE id != 'custom'
         ORDER BY (length_cm * width_cm * height_cm) ASC
         """
     )

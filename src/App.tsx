@@ -42,6 +42,7 @@ import type {
   CargoDraftRow,
   CargoPackage,
   CheckpointStage,
+  CustomVehicleSpec,
   DiscrepancyAlert,
   DiscrepancyStatus,
   NavScreen,
@@ -91,6 +92,7 @@ export function App() {
   const [focusedPlannerPkgId, setFocusedPlannerPkgId] = useState<string | null>(null)
   const [authUser, setAuthUser] = useState<AuthUser | null>(null)
   const [authChecked, setAuthChecked] = useState(false)
+  const [sessionRestoreError, setSessionRestoreError] = useState<string | null>(null)
   const [authModalOpen, setAuthModalOpen] = useState(false)
   const [newShipmentOpen, setNewShipmentOpen] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
@@ -149,58 +151,79 @@ export function App() {
     setStopSummary(custody.stop_summary)
   }, [])
 
-  useEffect(() => {
-    let cancelled = false
-    const init = async () => {
-      try {
-        const health = await checkBackendHealth()
-        if (cancelled) return
-        setBackendHealth({
-          connected: health.status === 'ok',
-          database: health.database,
-          geminiConfigured: health.gemini_configured,
-          checked: true,
-        })
-        if (health.status === 'ok') {
-          if (getAuthToken()) {
-            try {
-              const me = await fetchCurrentUserApi()
-              if (!cancelled) {
-                setAuthUser(me)
-                await syncShipmentFromBackend()
-              }
-            } catch {
-              setAuthToken(null)
-              if (!cancelled) setAuthUser(null)
-            }
+  const restoreSessionAndSync = useCallback(async () => {
+    setSessionRestoreError(null)
+    const savedToken = getAuthToken()
+    try {
+      const health = await checkBackendHealth()
+      setBackendHealth({
+        connected: health.status === 'ok',
+        database: health.database,
+        geminiConfigured: health.gemini_configured,
+        checked: true,
+      })
+      if (health.status === 'ok' && savedToken) {
+        try {
+          const me = await fetchCurrentUserApi()
+          setAuthUser(me)
+          await syncShipmentFromBackend()
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            setAuthToken(null)
+            setAuthUser(null)
+          } else {
+            setSessionRestoreError(
+              err instanceof Error
+                ? err.message
+                : 'Backend server is waking up or temporarily unreachable. Retry restoring your session.',
+            )
           }
         }
-      } catch {
-        if (!cancelled) {
-          setBackendHealth({
-            connected: false,
-            geminiConfigured: false,
-            checked: true,
-          })
-        }
-      } finally {
-        if (!cancelled) {
-          setAuthChecked(true)
-          setIsInitialLoading(false)
-        }
       }
-    }
-    void init()
-    return () => {
-      cancelled = true
+    } catch (err) {
+      setBackendHealth({
+        connected: false,
+        geminiConfigured: false,
+        checked: true,
+      })
+      if (savedToken) {
+        setSessionRestoreError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to reach backend server while restoring your session.',
+        )
+      }
+    } finally {
+      setAuthChecked(true)
+      setIsInitialLoading(false)
     }
   }, [syncShipmentFromBackend])
 
+  useEffect(() => {
+    void restoreSessionAndSync()
+  }, [restoreSessionAndSync])
+
   const activeShipment =
     shipments.find((s) => s.id === activeShipmentId) || shipments[0] || null
-  const activeVehicle =
-    VEHICLE_PRESETS.find((v) => v.id === activeShipment?.vehicleId) ||
-    VEHICLE_PRESETS[1]
+  const activeVehicle = useMemo(() => {
+    if (activeShipment?.vehicleId === 'custom' && activeShipment.customVehicle) {
+      const cv = activeShipment.customVehicle
+      return {
+        id: 'custom' as const,
+        name: cv.name || 'Custom Container',
+        code: 'CUSTOM',
+        lengthCm: cv.lengthCm,
+        widthCm: cv.widthCm,
+        heightCm: cv.heightCm,
+        maxPayloadKg: cv.maxPayloadKg,
+        axleBaseCm: Math.round(cv.lengthCm * 0.7),
+      }
+    }
+    return (
+      VEHICLE_PRESETS.find((v) => v.id === activeShipment?.vehicleId) ||
+      VEHICLE_PRESETS[1]
+    )
+  }, [activeShipment])
 
   const packages = useMemo(
     () => (activeShipment ? packagesByShipment[activeShipment.id] ?? [] : []),
@@ -319,6 +342,7 @@ export function App() {
 
   const handleAuthSuccess = (user: AuthUser, isNew: boolean) => {
     clearClientShipmentCaches()
+    setSessionRestoreError(null)
     setShipments([])
     setActiveShipmentId('')
     setPackagesByShipment({})
@@ -340,6 +364,7 @@ export function App() {
 
   const handleSignOut = () => {
     clearClientShipmentCaches()
+    setSessionRestoreError(null)
     setAuthToken(null)
     setAuthUser(null)
     setShipments([])
@@ -362,11 +387,29 @@ export function App() {
     void syncShipmentFromBackend(id)
   }
 
-  const handleSelectVehicle = (vehicleId: VehicleId) => {
+  const handleSelectVehicle = (
+    vehicleId: VehicleId,
+    customVehicle?: CustomVehicleSpec | null,
+  ) => {
     if (!activeShipment) return
     setShipments((prev) =>
       prev.map((s) =>
-        s.id === activeShipment.id ? { ...s, vehicleId } : s,
+        s.id === activeShipment.id
+          ? {
+              ...s,
+              vehicleId,
+              customVehicle:
+                vehicleId === 'custom'
+                  ? (customVehicle ?? s.customVehicle ?? {
+                      name: 'Custom Container',
+                      lengthCm: 300,
+                      widthCm: 180,
+                      heightCm: 180,
+                      maxPayloadKg: 1500,
+                    })
+                  : null,
+            }
+          : s,
       ),
     )
   }
@@ -447,6 +490,17 @@ export function App() {
   ) => {
     if (!activeShipment) return
     try {
+      const activeCustomSpec =
+        activeVehicle.id === 'custom'
+          ? {
+              name: activeVehicle.name,
+              lengthCm: activeVehicle.lengthCm,
+              widthCm: activeVehicle.widthCm,
+              heightCm: activeVehicle.heightCm,
+              maxPayloadKg: activeVehicle.maxPayloadKg,
+            }
+          : null
+
       // If there are valid unsaved draft rows in Load Studio, persist them to Turso first
       if (validDraftRows.length > 0) {
         await bulkCreatePackages(activeShipment.id, validDraftRows)
@@ -458,6 +512,8 @@ export function App() {
           [],
           assignedSenderUid,
           assignedReceiverUid,
+          livePlacement.containerCount ?? 1,
+          activeCustomSpec,
         )
         await syncShipmentFromBackend(activeShipment.id)
         showToast(
@@ -489,6 +545,7 @@ export function App() {
         assignedSenderUid,
         assignedReceiverUid,
         targetContainers,
+        activeCustomSpec,
       )
       await syncShipmentFromBackend(activeShipment.id)
       showToast(
@@ -603,7 +660,41 @@ export function App() {
   if (!authChecked) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-5 text-xs font-medium text-[#64748B]">
-        Connecting to IndCargoNex API...
+        {getAuthToken() ? 'Restoring session...' : 'Connecting to IndCargoNex API...'}
+      </div>
+    )
+  }
+
+  if (!authUser && sessionRestoreError && getAuthToken()) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-5 text-[#0F172A]">
+        <div className="w-full max-w-md space-y-3 rounded-lg border border-[#E2E8F0] bg-white p-6">
+          <div className="text-sm font-semibold text-[#0F172A]">
+            Session Restore Pending
+          </div>
+          <p className="rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#B45309]">
+            {sessionRestoreError}
+          </p>
+          <div className="flex items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthChecked(false)
+                void restoreSessionAndSync()
+              }}
+              className="rounded-md bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1E293B]"
+            >
+              Retry Connection
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="rounded-md border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9]"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
       </div>
     )
   }

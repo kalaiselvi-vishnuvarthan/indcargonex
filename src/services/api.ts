@@ -3,6 +3,7 @@ import type {
   CargoDraftRow,
   CargoPackage,
   CheckpointStage,
+  CustomVehicleSpec,
   DiscrepancyAlert,
   DiscrepancyStatus,
   ScanEvent,
@@ -18,13 +19,37 @@ export const API_BASE_URL = (
   'http://127.0.0.1:8001'
 ).replace(/\/+$/, '')
 
-let currentJwtToken: string | null = null
+const AUTH_TOKEN_STORAGE_KEY = 'icn_auth_token'
+
+function readStoredAuthToken(): string | null {
+  try {
+    const val = window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)
+    return val && val.trim() ? val.trim() : null
+  } catch {
+    return null
+  }
+}
+
+let currentJwtToken: string | null = readStoredAuthToken()
 
 export function setAuthToken(token: string | null): void {
-  currentJwtToken = token
+  const clean = token && token.trim() ? token.trim() : null
+  currentJwtToken = clean
+  try {
+    if (clean) {
+      window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, clean)
+    } else {
+      window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY)
+    }
+  } catch {
+    // ignore storage restrictions
+  }
 }
 
 export function getAuthToken(): string | null {
+  if (!currentJwtToken) {
+    currentJwtToken = readStoredAuthToken()
+  }
   return currentJwtToken
 }
 
@@ -154,6 +179,14 @@ export interface ApiCustodyResponse {
   stop_summary: ApiCustodyStopSummary[]
 }
 
+export interface ApiCustomVehicleSpec {
+  name: string
+  length_cm: number
+  width_cm: number
+  height_cm: number
+  max_payload_kg: number
+}
+
 export interface ApiShipmentSummary {
   id: string
   title: string
@@ -165,6 +198,7 @@ export interface ApiShipmentSummary {
   assigned_receiver_uid?: string | null
   total_stops?: number
   container_count?: number
+  custom_vehicle?: ApiCustomVehicleSpec | null
   stops_config?: ApiStopConfigItem[]
   created_at: string
   package_count: number
@@ -181,6 +215,7 @@ export interface ApiShipmentDetail {
   assigned_receiver_uid?: string | null
   total_stops?: number
   container_count?: number
+  custom_vehicle?: ApiCustomVehicleSpec | null
   stops_config?: ApiStopConfigItem[]
   created_at: string
   packages: ApiPackageOut[]
@@ -397,7 +432,21 @@ export async function bindGoogleApi(idToken: string): Promise<ApiAuthResponse> {
 }
 
 export async function fetchCurrentUserApi(): Promise<AuthUser> {
-  return requestJson<AuthUser>('/api/auth/me')
+  const maxAttempts = 2
+  let lastErr: unknown = null
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await requestJson<AuthUser>('/api/auth/me')
+    } catch (err) {
+      lastErr = err
+      const isTransient = !(err instanceof ApiError) || err.status === 0 || err.status >= 500
+      if (!isTransient || attempt >= maxAttempts) {
+        throw err
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, HEALTH_RETRY_DELAY_MS))
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Failed to restore user session')
 }
 
 export async function fetchGoogleConfigApi(): Promise<{
@@ -584,6 +633,7 @@ export async function optimizeShipmentApi(
     receiver_name: string
   }>,
   minContainers = 1,
+  customVehicle?: CustomVehicleSpec | null,
 ): Promise<ApiOptimizeResponse> {
   return requestJson<ApiOptimizeResponse>(
     `/api/shipments/${encodeURIComponent(shipmentId)}/optimize`,
@@ -591,8 +641,19 @@ export async function optimizeShipmentApi(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        vehicle_id: vehicleId,
+        vehicle_id: customVehicle ? 'custom' : vehicleId,
         min_containers: Math.max(1, minContainers),
+        ...(customVehicle
+          ? {
+              custom_vehicle: {
+                name: customVehicle.name.trim() || 'Custom Container',
+                length_cm: customVehicle.lengthCm,
+                width_cm: customVehicle.widthCm,
+                height_cm: customVehicle.heightCm,
+                max_payload_kg: customVehicle.maxPayloadKg,
+              },
+            }
+          : {}),
         ...(packagesOverride ? { packages: packagesOverride } : {}),
       }),
     },
@@ -606,6 +667,7 @@ export async function finalizeAlignmentApi(
   assignedSenderUid?: string | null,
   assignedReceiverUid?: string | null,
   containerCount = 1,
+  customVehicle?: CustomVehicleSpec | null,
 ): Promise<ApiFinalizeAlignmentResponse> {
   return requestJson<ApiFinalizeAlignmentResponse>(
     `/api/shipments/${encodeURIComponent(shipmentId)}/finalize-alignment`,
@@ -613,8 +675,19 @@ export async function finalizeAlignmentApi(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        vehicle_id: vehicleId,
+        vehicle_id: customVehicle ? 'custom' : vehicleId,
         container_count: Math.max(1, containerCount),
+        ...(customVehicle
+          ? {
+              custom_vehicle: {
+                name: customVehicle.name.trim() || 'Custom Container',
+                length_cm: customVehicle.lengthCm,
+                width_cm: customVehicle.widthCm,
+                height_cm: customVehicle.heightCm,
+                max_payload_kg: customVehicle.maxPayloadKg,
+              },
+            }
+          : {}),
         placed_boxes: placedBoxes,
         ...(assignedSenderUid ? { assigned_sender_uid: assignedSenderUid } : {}),
         ...(assignedReceiverUid ? { assigned_receiver_uid: assignedReceiverUid } : {}),
@@ -800,6 +873,15 @@ export function mapApiShipmentSummary(s: ApiShipmentSummary): ShipmentSummary {
     containerCount: Math.max(1, s.container_count || 1),
     stopsConfig,
     vehicleId: s.vehicle_id,
+    customVehicle: s.custom_vehicle
+      ? {
+          name: s.custom_vehicle.name,
+          lengthCm: s.custom_vehicle.length_cm,
+          widthCm: s.custom_vehicle.width_cm,
+          heightCm: s.custom_vehicle.height_cm,
+          maxPayloadKg: s.custom_vehicle.max_payload_kg,
+        }
+      : null,
     alignmentLocked: s.alignment_locked,
     assignedSenderUid: s.assigned_sender_uid ?? null,
     assignedReceiverUid: s.assigned_receiver_uid ?? null,

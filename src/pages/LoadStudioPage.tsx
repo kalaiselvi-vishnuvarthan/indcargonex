@@ -39,6 +39,7 @@ import type {
   BackendHealth,
   CargoDraftRow,
   CargoPackage,
+  CustomVehicleSpec,
   NavScreen,
   PlacementResult,
   StopConfig,
@@ -59,7 +60,7 @@ interface LoadStudioPageProps {
   draftRows: CargoDraftRow[]
   onUpdateDraftRows: React.Dispatch<React.SetStateAction<CargoDraftRow[]>>
   activeVehicle: VehiclePreset
-  onSelectVehicle: (id: VehicleId) => void
+  onSelectVehicle: (id: VehicleId, customVehicle?: CustomVehicleSpec | null) => void
   focusedPkgId: string | null
   onSelectPackage: (pkg: CargoPackage) => void
   alignmentLocked: boolean
@@ -256,6 +257,25 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
     Math.max(1, initialContainerCount || 1),
   )
   const [selectedContainerIdx, setSelectedContainerIdx] = useState<number>(1)
+  const [customPanelOpen, setCustomPanelOpen] = useState<boolean>(
+    activeVehicle.id === 'custom',
+  )
+  const [customName, setCustomName] = useState<string>(
+    activeVehicle.id === 'custom' ? activeVehicle.name : 'Custom Container',
+  )
+  const [customLength, setCustomLength] = useState<string>(
+    activeVehicle.id === 'custom' ? String(activeVehicle.lengthCm) : '300',
+  )
+  const [customWidth, setCustomWidth] = useState<string>(
+    activeVehicle.id === 'custom' ? String(activeVehicle.widthCm) : '180',
+  )
+  const [customHeight, setCustomHeight] = useState<string>(
+    activeVehicle.id === 'custom' ? String(activeVehicle.heightCm) : '180',
+  )
+  const [customPayload, setCustomPayload] = useState<string>(
+    activeVehicle.id === 'custom' ? String(activeVehicle.maxPayloadKg) : '1500',
+  )
+  const [customError, setCustomError] = useState<string | null>(null)
 
   // Right Panel: Optimization state from backend pure-Python optimizer
   const [optimizeResult, setOptimizeResult] = useState<ApiOptimizeResponse | null>(null)
@@ -370,6 +390,17 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
     [liveCombinedPackages, activeVehicle],
   )
 
+  const getCurrentCustomSpec = (): CustomVehicleSpec | null => {
+    if (activeVehicle.id !== 'custom') return null
+    return {
+      name: activeVehicle.name,
+      lengthCm: activeVehicle.lengthCm,
+      widthCm: activeVehicle.widthCm,
+      heightCm: activeVehicle.heightCm,
+      maxPayloadKg: activeVehicle.maxPayloadKg,
+    }
+  }
+
   // Call POST /api/shipments/{id}/optimize whenever vehicle, shipment, or draft packages change (when unlocked or drafts present)
   useEffect(() => {
     if (
@@ -404,11 +435,23 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
               }))
             : undefined
 
+        const customSpec =
+          activeVehicle.id === 'custom'
+            ? {
+                name: activeVehicle.name,
+                lengthCm: activeVehicle.lengthCm,
+                widthCm: activeVehicle.widthCm,
+                heightCm: activeVehicle.heightCm,
+                maxPayloadKg: activeVehicle.maxPayloadKg,
+              }
+            : null
+
         const res = await optimizeShipmentApi(
           shipmentId,
           activeVehicle.id,
           overridePayload,
           minContainers,
+          customSpec,
         )
         if (!cancelled) {
           setOptimizeResult(res)
@@ -428,14 +471,38 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
     backendHealth.connected,
     shipmentId,
     activeVehicle.id,
+    activeVehicle.name,
+    activeVehicle.lengthCm,
+    activeVehicle.widthCm,
+    activeVehicle.heightCm,
+    activeVehicle.maxPayloadKg,
     alignmentLocked,
     validDraftPkgCount,
     liveCombinedPackages,
     minContainers,
   ])
 
-  const handleVehicleChange = async (nextVehicleId: VehicleId) => {
-    onSelectVehicle(nextVehicleId)
+  const handleVehicleChange = async (
+    nextVehicleId: VehicleId,
+    customSpecOverride?: CustomVehicleSpec | null,
+  ) => {
+    const resolvedCustom =
+      nextVehicleId === 'custom'
+        ? customSpecOverride ??
+          getCurrentCustomSpec() ?? {
+            name: customName.trim() || 'Custom Container',
+            lengthCm: Math.max(10, Number(customLength) || 300),
+            widthCm: Math.max(10, Number(customWidth) || 180),
+            heightCm: Math.max(10, Number(customHeight) || 180),
+            maxPayloadKg: Math.max(1, Number(customPayload) || 1500),
+          }
+        : null
+    if (nextVehicleId === 'custom') {
+      setCustomPanelOpen(true)
+    } else {
+      setCustomPanelOpen(false)
+    }
+    onSelectVehicle(nextVehicleId, resolvedCustom)
     if (!backendHealth.connected || liveCombinedPackages.length === 0) return
     setIsOptimizing(true)
     try {
@@ -463,6 +530,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
         nextVehicleId,
         overridePayload,
         minContainers,
+        resolvedCustom,
       )
       setOptimizeResult(res)
     } catch {
@@ -470,6 +538,27 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
     } finally {
       setIsOptimizing(false)
     }
+  }
+
+  const handleApplyCustomSize = (e: React.FormEvent) => {
+    e.preventDefault()
+    const l = Number(customLength)
+    const w = Number(customWidth)
+    const h = Number(customHeight)
+    const wt = Number(customPayload)
+    if (!Number.isFinite(l) || l <= 0 || !Number.isFinite(w) || w <= 0 || !Number.isFinite(h) || h <= 0 || !Number.isFinite(wt) || wt <= 0) {
+      setCustomError('Enter valid positive values for Length, Width, Height, and Max Payload.')
+      return
+    }
+    setCustomError(null)
+    const spec: CustomVehicleSpec = {
+      name: customName.trim() || 'Custom Container',
+      lengthCm: l,
+      widthCm: w,
+      heightCm: h,
+      maxPayloadKg: wt,
+    }
+    void handleVehicleChange('custom', spec)
   }
 
   const handleRecommendVehicle = async () => {
@@ -2097,7 +2186,26 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
                     {v.name} ({v.lengthCm}×{v.widthCm}×{v.heightCm} cm · {v.maxPayloadKg} kg)
                   </option>
                 ))}
+                <option value="custom">
+                  Custom Size ({activeVehicle.id === 'custom'
+                    ? `${activeVehicle.lengthCm}×${activeVehicle.widthCm}×${activeVehicle.heightCm} cm · ${activeVehicle.maxPayloadKg} kg`
+                    : 'Enter dims'})
+                </option>
               </select>
+
+              {!(alignmentLocked && validDraftPkgCount === 0) && (
+                <button
+                  type="button"
+                  onClick={() => setCustomPanelOpen((o) => !o)}
+                  className={`rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    customPanelOpen || activeVehicle.id === 'custom'
+                      ? 'border-[#0F172A] bg-[#0F172A] text-white'
+                      : 'border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F1F5F9]'
+                  }`}
+                >
+                  Custom Size
+                </button>
+              )}
 
               <button
                 type="button"
@@ -2144,6 +2252,104 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
               <span>CG: <strong className="text-[#0F172A]">{cg.x}/{cg.y}/{cg.z} cm</strong></span>
             </div>
           </div>
+
+          {customPanelOpen && !(alignmentLocked && validDraftPkgCount === 0) && (
+            <form
+              onSubmit={handleApplyCustomSize}
+              className="space-y-2 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] p-3"
+            >
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-6 sm:items-end">
+                <div className="col-span-2 sm:col-span-2">
+                  <label htmlFor="custom-veh-name" className="mb-1 block text-[10px] font-semibold text-[#475569]">
+                    Container Name
+                  </label>
+                  <input
+                    id="custom-veh-name"
+                    type="text"
+                    placeholder="Custom Container"
+                    value={customName}
+                    onChange={(e) => setCustomName(e.target.value)}
+                    className="h-8 w-full rounded border border-[#CBD5E1] bg-white px-2 text-xs text-[#0F172A]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="custom-veh-l" className="mb-1 block text-[10px] font-semibold text-[#475569]">
+                    Length (cm)
+                  </label>
+                  <input
+                    id="custom-veh-l"
+                    type="number"
+                    min={10}
+                    step="1"
+                    required
+                    value={customLength}
+                    onChange={(e) => setCustomLength(e.target.value)}
+                    className="h-8 w-full rounded border border-[#CBD5E1] bg-white px-2 font-mono text-xs text-[#0F172A] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="custom-veh-w" className="mb-1 block text-[10px] font-semibold text-[#475569]">
+                    Width (cm)
+                  </label>
+                  <input
+                    id="custom-veh-w"
+                    type="number"
+                    min={10}
+                    step="1"
+                    required
+                    value={customWidth}
+                    onChange={(e) => setCustomWidth(e.target.value)}
+                    className="h-8 w-full rounded border border-[#CBD5E1] bg-white px-2 font-mono text-xs text-[#0F172A] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="custom-veh-h" className="mb-1 block text-[10px] font-semibold text-[#475569]">
+                    Height (cm)
+                  </label>
+                  <input
+                    id="custom-veh-h"
+                    type="number"
+                    min={10}
+                    step="1"
+                    required
+                    value={customHeight}
+                    onChange={(e) => setCustomHeight(e.target.value)}
+                    className="h-8 w-full rounded border border-[#CBD5E1] bg-white px-2 font-mono text-xs text-[#0F172A] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="custom-veh-wt" className="mb-1 block text-[10px] font-semibold text-[#475569]">
+                    Max Payload (kg)
+                  </label>
+                  <input
+                    id="custom-veh-wt"
+                    type="number"
+                    min={1}
+                    step="1"
+                    required
+                    value={customPayload}
+                    onChange={(e) => setCustomPayload(e.target.value)}
+                    className="h-8 w-full rounded border border-[#CBD5E1] bg-white px-2 font-mono text-xs text-[#0F172A] tabular-nums"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {customError ? (
+                  <span className="text-[11px] font-medium text-[#B91C1C]">{customError}</span>
+                ) : (
+                  <span className="text-[11px] text-[#64748B]">
+                    Updates 3D studio dimensions, CG, axle split & multi-container overflow.
+                  </span>
+                )}
+                <button
+                  type="submit"
+                  className="rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E293B]"
+                >
+                  Apply Custom Size
+                </button>
+              </div>
+            </form>
+          )}
 
           {containerTabs.length > 1 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5">

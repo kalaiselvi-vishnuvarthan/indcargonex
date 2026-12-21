@@ -17,7 +17,7 @@ from database import query_one
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 JWT_ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_HOURS = 24
+ACCESS_TOKEN_EXPIRE_HOURS = 24 * 7  # 7 days so login persists across page refreshes
 
 VALID_ROLES = {"member", "sender", "warehouse", "transporter", "receiver"}
 UID_PATTERN = re.compile(r"^[1-9]\d{9}$")
