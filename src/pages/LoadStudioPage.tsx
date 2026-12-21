@@ -1633,17 +1633,17 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
             </div>
           )}
 
-          <div className="mt-2.5 grid max-h-40 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+          <div className="mt-2.5 grid max-h-48 grid-cols-1 gap-2 overflow-y-auto pr-1">
             {localStopsConfig.map((stopCfg) => (
               <div
                 key={stopCfg.stopNumber}
-                className="flex items-center gap-1.5 rounded border border-[#E2E8F0] bg-[#F8FAFC] p-1.5"
+                className="flex flex-wrap items-center gap-1.5 rounded border border-[#E2E8F0] bg-[#F8FAFC] p-1.5 sm:flex-nowrap"
               >
                 <span
                   className="h-2 w-2 shrink-0 rounded-full"
                   style={{ backgroundColor: getStopColorHex(stopCfg.stopNumber) }}
                 />
-                <span className="font-mono text-[11px] font-semibold text-[#0F172A]">
+                <span className="shrink-0 font-mono text-[11px] font-semibold text-[#0F172A]">
                   #{stopCfg.stopNumber}
                 </span>
                 <input
@@ -1654,7 +1654,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
                   onChange={(e) =>
                     updateLocalStopField(stopCfg.stopNumber, 'city', e.target.value)
                   }
-                  className="min-w-0 flex-1 rounded border border-[#CBD5E1] bg-white px-2 py-1 text-[11px] text-[#0F172A]"
+                  className="min-w-[110px] flex-1 rounded border border-[#CBD5E1] bg-white px-2 py-1 text-[11px] text-[#0F172A]"
                 />
                 <input
                   type="text"
@@ -1665,7 +1665,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
                   onChange={(e) =>
                     updateLocalStopField(stopCfg.stopNumber, 'receiverUid', e.target.value)
                   }
-                  className="w-24 rounded border border-[#CBD5E1] bg-white px-2 py-1 font-mono text-[11px] text-[#0F172A] tabular-nums"
+                  className="w-44 shrink-0 rounded border border-[#CBD5E1] bg-white px-2 py-1 font-mono text-[11px] text-[#0F172A] tabular-nums"
                 />
               </div>
             ))}

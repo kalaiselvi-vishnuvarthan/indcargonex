@@ -1849,8 +1849,8 @@ def verify_signed_qr_scan(
     # 2. Verify HMAC-SHA256 signature on token
     sig_ok, claims = verify_signed_qr_token(raw_token)
     if payload.simulation_kind == "invalid_signature" or not sig_ok or claims is None:
-        pkg_label = (claims["package_id"] if claims else None) or raw_token[:24] or "TAMPERED"
-        note = f"HMAC-SHA256 signature verification failed for token '{raw_token[:48]}' at {payload.checkpoint}."
+        pkg_label = (claims["package_id"] if claims else None) or raw_token or "TAMPERED"
+        note = f"HMAC-SHA256 signature verification failed for token '{raw_token}' at {payload.checkpoint}."
         ev_row = _insert_scan_event(pkg_label, "invalid_signature", "open", note)
         return VerifyScanResponse(
             ok=False,

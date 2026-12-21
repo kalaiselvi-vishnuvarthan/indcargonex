@@ -241,7 +241,7 @@ export const CustodyAlertsPage: React.FC<CustodyAlertsPageProps> = ({
                       >
                         {alert.status.replace('_', ' ')}
                       </span>
-                      <span className="font-mono text-xs font-semibold break-all text-[#0F172A]">
+                      <span className="max-w-full rounded bg-[#F8FAFC] px-1.5 py-0.5 font-mono text-xs font-semibold break-all text-[#0F172A]">
                         {alert.packageId}
                       </span>
                       {alert.expectedStop && (
@@ -249,7 +249,7 @@ export const CustodyAlertsPage: React.FC<CustodyAlertsPageProps> = ({
                       )}
                     </div>
 
-                    <h3 className="text-sm font-semibold break-words text-[#0F172A]">
+                    <h3 className="text-sm font-semibold break-all text-[#0F172A]">
                       {alert.title}
                     </h3>
                     {alert.qrToken && alert.qrToken !== alert.packageId && (

@@ -6,6 +6,7 @@ import {
   CameraOff,
   CheckCircle2,
   Clock,
+  ImageUp,
   Lock,
   QrCode,
   Search,
@@ -94,8 +95,10 @@ export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
   const [isVerifying, setIsVerifying] = useState(false)
   const [checkpoint, setCheckpoint] = useState<CheckpointStage>('depart')
   const [cameraActive, setCameraActive] = useState(false)
+  const [isScanningPhoto, setIsScanningPhoto] = useState(false)
   const [cameraError, setCameraError] = useState<string | null>(null)
   const scannerRef = useRef<Html5Qrcode | null>(null)
+  const photoInputRef = useRef<HTMLInputElement | null>(null)
   const lastDecodedRef = useRef<string>('')
   const [manualToken, setManualToken] = useState('')
   const [filterMode, setFilterMode] = useState<'all' | 'verified' | 'pending' | 'flagged'>('all')
@@ -161,6 +164,43 @@ export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
     setCameraActive(true)
   }
 
+  const handleScanPhotoFile = async (file: File | null) => {
+    if (!file) return
+    setCameraError(null)
+    setIsScanningPhoto(true)
+    let fileScanner: Html5Qrcode | null = null
+    try {
+      fileScanner = new Html5Qrcode('indcargonex-qr-file-reader', false)
+      const decodedText = await fileScanner.scanFile(file, false)
+      const trimmed = (decodedText || '').trim()
+      if (!trimmed) {
+        setCameraError('QR code image decoded empty text. Try another image or enter the token manually.')
+        return
+      }
+      setManualToken(trimmed)
+      await handleRealVerify(trimmed)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : ''
+      setCameraError(
+        msg && /no multiFormat|not found|No barcode/i.test(msg)
+          ? 'No readable QR code found in the selected photo. Try a closer, well-lit image or paste the token manually.'
+          : 'Unable to decode a QR code from this image. Ensure the QR label is clear and uncropped, or paste the token manually below.',
+      )
+    } finally {
+      if (fileScanner) {
+        try {
+          fileScanner.clear()
+        } catch {
+          // ignore cleanup error
+        }
+      }
+      if (photoInputRef.current) {
+        photoInputRef.current.value = ''
+      }
+      setIsScanningPhoto(false)
+    }
+  }
+
   useEffect(() => {
     if (!cameraActive || !alignmentLocked) {
       const inst = scannerRef.current
@@ -176,7 +216,7 @@ export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
       !navigator.mediaDevices?.getUserMedia
     ) {
       setCameraError(
-        'Camera access requires HTTPS and browser mediaDevices support. Enter the QR token manually below.',
+        'Camera access requires HTTPS and browser mediaDevices support. Use Scan from Photo or enter the QR token manually.',
       )
       setCameraActive(false)
       return
@@ -185,51 +225,56 @@ export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
     let cancelled = false
     let qrReader: Html5Qrcode | null = null
 
+    const onDecodedSuccess = (decodedText: string) => {
+      const trimmed = (decodedText || '').trim()
+      if (cancelled || !trimmed || trimmed === lastDecodedRef.current) return
+      lastDecodedRef.current = trimmed
+      setManualToken(trimmed)
+      void handleRealVerify(trimmed)
+      window.setTimeout(() => {
+        lastDecodedRef.current = ''
+      }, 2500)
+    }
+
     const startScanner = async () => {
       try {
-        const cameras = await Html5Qrcode.getCameras()
-        if (cancelled) return
-        if (!cameras || cameras.length === 0) {
-          setCameraError(
-            'No webcam detected on this device. Paste the signed QR token manually below.',
-          )
-          setCameraActive(false)
-          return
-        }
-
         const readerEl = document.getElementById('indcargonex-qr-reader')
         if (!readerEl) {
-          setCameraError('Scanner element unavailable. Paste the QR token manually below.')
+          setCameraError('Scanner element unavailable. Use Scan from Photo or paste the QR token manually.')
           setCameraActive(false)
           return
         }
 
-        qrReader = new Html5Qrcode('indcargonex-qr-reader')
+        qrReader = new Html5Qrcode('indcargonex-qr-reader', false)
         scannerRef.current = qrReader
 
-        await qrReader.start(
-          { facingMode: 'environment' },
-          { fps: 8, qrbox: { width: 180, height: 180 } },
-          (decodedText) => {
-            if (cancelled || !decodedText || decodedText === lastDecodedRef.current) return
-            lastDecodedRef.current = decodedText
-            void handleRealVerify(decodedText)
-            window.setTimeout(() => {
-              lastDecodedRef.current = ''
-            }, 2500)
-          },
-          () => {
-            // ignore per-frame no-QR decode noise
-          },
-        )
+        const scanCfg = { fps: 10, qrbox: { width: 200, height: 200 } }
+        try {
+          await qrReader.start(
+            { facingMode: 'environment' },
+            scanCfg,
+            onDecodedSuccess,
+            () => undefined,
+          )
+        } catch {
+          const cameras = await Html5Qrcode.getCameras()
+          if (cancelled) return
+          if (!cameras || cameras.length === 0) {
+            throw new Error('No camera devices detected')
+          }
+          const preferred =
+            cameras.find((cam) => /back|rear|environment/i.test(cam.label || '')) ||
+            cameras[0]
+          await qrReader.start(preferred.id, scanCfg, onDecodedSuccess, () => undefined)
+        }
         if (!cancelled) setCameraError(null)
       } catch (err) {
         if (!cancelled) {
           const msg = err instanceof Error ? err.message : ''
           setCameraError(
             msg && /permission|notallowed/i.test(msg)
-              ? 'Camera permission denied by browser. Allow camera access or paste the signed QR token manually below.'
-              : 'No webcam accessible in this browser session — paste or enter the signed QR token manually below.',
+              ? 'Camera permission denied by browser. Allow camera access, use Scan from Photo, or paste the token manually below.'
+              : 'No webcam accessible in this browser session — use Scan from Photo / Image or paste the signed QR token manually below.',
           )
           setCameraActive(false)
         }
@@ -368,7 +413,23 @@ export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
         <div className="relative flex h-64 flex-col items-center justify-center overflow-hidden rounded-lg border border-[#1E293B] bg-[#0F172A] p-4 text-center">
           <div
             id="indcargonex-qr-reader"
-            className={cameraActive ? 'h-full w-full overflow-hidden rounded' : 'hidden'}
+            className={
+              cameraActive
+                ? 'h-full w-full overflow-hidden rounded'
+                : 'pointer-events-none absolute inset-0 opacity-0'
+            }
+          />
+          <div id="indcargonex-qr-file-reader" className="hidden" />
+          <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0] ?? null
+              void handleScanPhotoFile(f)
+            }}
           />
 
           {!cameraActive && (
@@ -379,7 +440,7 @@ export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
                 <span className="absolute bottom-0 left-0 h-5 w-5 border-b-2 border-l-2 border-[#38BDF8]" />
                 <span className="absolute right-0 bottom-0 h-5 w-5 border-r-2 border-b-2 border-[#38BDF8]" />
               </div>
-              <div className="space-y-2">
+              <div className="relative z-10 space-y-2 pb-6">
                 <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg border border-[#334155] bg-[#1E293B]">
                   <QrCode className="h-6 w-6 text-[#38BDF8]" strokeWidth={1.75} />
                 </div>
@@ -387,29 +448,41 @@ export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
                   HMAC-SHA256 SCANNER READY · {checkpoint.toUpperCase()}
                 </div>
                 <p className="max-w-xs text-[11px] text-[#94A3B8]">
-                  {cameraError || 'Click Start Camera for live webcam QR capture or paste a signed QR token below.'}
+                  {cameraError || 'Use Start Camera, Scan from Photo / Image, or paste a signed QR token below.'}
                 </p>
               </div>
             </>
           )}
 
-          <button
-            type="button"
-            onClick={handleToggleCamera}
-            className="absolute right-3 bottom-3 z-10 inline-flex items-center gap-1.5 rounded border border-[#334155] bg-[#1E293B] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#334155]"
-          >
-            {cameraActive ? (
-              <>
-                <CameraOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                Stop Camera
-              </>
-            ) : (
-              <>
-                <Camera className="h-3.5 w-3.5" strokeWidth={1.75} />
-                Start Camera
-              </>
-            )}
-          </button>
+          <div className="absolute right-3 bottom-3 left-3 z-10 flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              disabled={isScanningPhoto || isVerifying || !backendHealth.connected}
+              onClick={() => photoInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded border border-[#334155] bg-[#1E293B] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#334155] disabled:opacity-50"
+            >
+              <ImageUp className="h-3.5 w-3.5 text-[#38BDF8]" strokeWidth={1.75} />
+              {isScanningPhoto ? 'Decoding Photo...' : 'Scan from Photo / Image'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleCamera}
+              className="inline-flex items-center gap-1.5 rounded border border-[#334155] bg-[#1E293B] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#334155]"
+            >
+              {cameraActive ? (
+                <>
+                  <CameraOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Stop Camera
+                </>
+              ) : (
+                <>
+                  <Camera className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Start Camera
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Live Scan Feedback Banner */}

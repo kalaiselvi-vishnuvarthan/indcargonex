@@ -84,19 +84,19 @@ const CameraRig: React.FC<CameraRigProps> = ({ preset, presetTick, vehicle }) =>
     const H = vehicle.heightCm / 100
     const maxDim = Math.max(L, W, H)
 
-    let pos: [number, number, number] = [maxDim * 0.98, maxDim * 0.72, maxDim * 1.02]
+    let pos: [number, number, number] = [maxDim * 1.12, maxDim * 0.82, maxDim * 1.14]
     if (preset === 'side') {
-      pos = [maxDim * 1.52, H * 0.62, 0.01]
+      pos = [maxDim * 1.62, H * 0.65, 0.01]
     } else if (preset === 'top') {
-      pos = [0.01, maxDim * 1.6, 0.01]
+      pos = [0.01, maxDim * 1.72, 0.01]
     } else if (preset === 'rear') {
-      pos = [0, H * 0.68, L / 2 + maxDim * 1.12]
+      pos = [0, H * 0.7, L / 2 + maxDim * 1.15]
     }
 
     camera.position.set(pos[0], pos[1], pos[2])
-    camera.lookAt(0, H * 0.42, 0)
+    camera.lookAt(0, H * 0.44, 0)
     if (controlsRef.current) {
-      controlsRef.current.target.set(0, H * 0.42, 0)
+      controlsRef.current.target.set(0, H * 0.44, 0)
       controlsRef.current.update()
     }
   }, [preset, presetTick, vehicle, camera])
@@ -487,13 +487,13 @@ export const Container3DViewer: React.FC<Container3DViewerProps> = ({
               <Edges color="#334155" threshold={15} />
             </mesh>
 
-            {/* Compact Cab & Rear Door Html Pills (fixed screen scale so they never clip or overlap boxes) */}
-            <Html position={[0, 0.18, -V_L / 2 - 0.45]} center zIndexRange={[10, 0]}>
+            {/* Compact Cab & Rear Door Html Pills (framed clearly inside Iso/Side/Top viewports) */}
+            <Html position={[0, V_H * 0.82, -V_L / 2 - 0.28]} center zIndexRange={[10, 0]}>
               <div className="pointer-events-none rounded border border-[#FED7AA] bg-[#FFF7ED]/95 px-2 py-0.5 font-mono text-[10px] font-semibold whitespace-nowrap text-[#C2410C]">
                 CAB · Front (Stop {maxStop})
               </div>
             </Html>
-            <Html position={[0, -0.06, V_L / 2 + 0.48]} center zIndexRange={[10, 0]}>
+            <Html position={[0, 0.12, V_L / 2 + 0.24]} center zIndexRange={[10, 0]}>
               <div className="pointer-events-none rounded border border-[#BFDBFE] bg-[#EFF6FF]/95 px-2 py-0.5 font-mono text-[10px] font-semibold whitespace-nowrap text-[#1D4ED8]">
                 REAR DOOR · Unload First (Stop 1)
               </div>
