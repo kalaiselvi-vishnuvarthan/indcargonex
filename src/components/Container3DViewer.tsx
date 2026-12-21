@@ -84,19 +84,24 @@ const CameraRig: React.FC<CameraRigProps> = ({ preset, presetTick, vehicle }) =>
     const H = vehicle.heightCm / 100
     const maxDim = Math.max(L, W, H)
 
-    let pos: [number, number, number] = [maxDim * 1.12, maxDim * 0.82, maxDim * 1.14]
+    let pos: [number, number, number] = [maxDim * 1.26, maxDim * 0.9, maxDim * 1.26]
+    let targetY = H * 0.48
     if (preset === 'side') {
-      pos = [maxDim * 1.62, H * 0.65, 0.01]
+      pos = [maxDim * 1.72, H * 0.65, 0.01]
+      targetY = H * 0.5
     } else if (preset === 'top') {
-      pos = [0.01, maxDim * 1.72, 0.01]
+      // Negative X offset keeps container length (-Z Cab to +Z Rear) horizontal across landscape canvas
+      pos = [-0.08, H + maxDim * 1.9, 0]
+      targetY = H * 0.45
     } else if (preset === 'rear') {
-      pos = [0, H * 0.7, L / 2 + maxDim * 1.15]
+      pos = [0, H * 0.72, L / 2 + maxDim * 1.28]
+      targetY = H * 0.52
     }
 
     camera.position.set(pos[0], pos[1], pos[2])
-    camera.lookAt(0, H * 0.44, 0)
+    camera.lookAt(0, targetY, 0)
     if (controlsRef.current) {
-      controlsRef.current.target.set(0, H * 0.44, 0)
+      controlsRef.current.target.set(0, targetY, 0)
       controlsRef.current.update()
     }
   }, [preset, presetTick, vehicle, camera])
@@ -109,7 +114,7 @@ const CameraRig: React.FC<CameraRigProps> = ({ preset, presetTick, vehicle }) =>
       dampingFactor={0.08}
       maxPolarAngle={Math.PI / 2 - 0.02}
       minDistance={1.2}
-      maxDistance={18}
+      maxDistance={24}
     />
   )
 }
@@ -419,7 +424,7 @@ export const Container3DViewer: React.FC<Container3DViewerProps> = ({
         <Canvas
           shadows
           dpr={[1, 2]}
-          camera={{ position: [4.2, 3.1, 4.4], fov: 40, near: 0.1, far: 100 }}
+          camera={{ position: [4.6, 3.3, 4.8], fov: 40, near: 0.1, far: 100 }}
         >
           <color attach="background" args={['#F1F5F9']} />
           <ambientLight intensity={0.75} />
@@ -487,13 +492,13 @@ export const Container3DViewer: React.FC<Container3DViewerProps> = ({
               <Edges color="#334155" threshold={15} />
             </mesh>
 
-            {/* Compact Cab & Rear Door Html Pills (framed clearly inside Iso/Side/Top viewports) */}
-            <Html position={[0, V_H * 0.82, -V_L / 2 - 0.28]} center zIndexRange={[10, 0]}>
+            {/* Compact Cab & Rear Door Html Pills (framed clearly across Iso/Side/Top/Rear Door) */}
+            <Html position={[0, V_H + 0.14, -V_L / 2 - 0.12]} center zIndexRange={[10, 0]}>
               <div className="pointer-events-none rounded border border-[#FED7AA] bg-[#FFF7ED]/95 px-2 py-0.5 font-mono text-[10px] font-semibold whitespace-nowrap text-[#C2410C]">
                 CAB · Front (Stop {maxStop})
               </div>
             </Html>
-            <Html position={[0, 0.12, V_L / 2 + 0.24]} center zIndexRange={[10, 0]}>
+            <Html position={[0, 0.12, V_L / 2 + 0.22]} center zIndexRange={[10, 0]}>
               <div className="pointer-events-none rounded border border-[#BFDBFE] bg-[#EFF6FF]/95 px-2 py-0.5 font-mono text-[10px] font-semibold whitespace-nowrap text-[#1D4ED8]">
                 REAR DOOR · Unload First (Stop 1)
               </div>

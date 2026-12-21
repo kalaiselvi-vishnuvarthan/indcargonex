@@ -121,16 +121,15 @@ export function App() {
   const syncShipmentFromBackend = useCallback(async (shipmentId?: string) => {
     const listRes = await fetchShipments()
     const mappedList = listRes.map(mapApiShipmentSummary)
-    setShipments(mappedList)
 
     const targetId =
       shipmentId && mappedList.some((s) => s.id === shipmentId)
         ? shipmentId
         : mappedList[0]?.id || ''
 
-    setActiveShipmentId(targetId)
-
     if (!targetId) {
+      setShipments(mappedList)
+      setActiveShipmentId('')
       setPackagesByShipment({})
       setScanEvents([])
       setDiscrepancies([])
@@ -142,6 +141,8 @@ export function App() {
       fetchShipmentDetail(targetId),
       fetchCustodyApi(targetId),
     ])
+    setShipments(mappedList)
+    setActiveShipmentId(targetId)
     setPackagesByShipment((prev) => ({
       ...prev,
       [detail.id]: detail.packages.map(mapApiPackageToCargo),
@@ -501,11 +502,43 @@ export function App() {
             }
           : null
 
+      const applyFinalizedResponse = (
+        res: Awaited<ReturnType<typeof finalizeAlignmentApi>>,
+        clearedDraftIds?: Set<string>,
+      ) => {
+        const mappedPkgs = (res.packages ?? []).map(mapApiPackageToCargo)
+        const maxContainer = Math.max(
+          1,
+          livePlacement.containerCount ?? 1,
+          ...mappedPkgs.map((p) => p.containerIndex || 1),
+        )
+        setPackagesByShipment((prev) => ({
+          ...prev,
+          [activeShipment.id]: mappedPkgs,
+        }))
+        setShipments((prev) =>
+          prev.map((s) =>
+            s.id === activeShipment.id
+              ? {
+                  ...s,
+                  alignmentLocked: res.alignment_locked,
+                  containerCount: maxContainer,
+                  vehicleId: activeVehicle.id,
+                  customVehicle: activeCustomSpec,
+                  packageCount: mappedPkgs.length,
+                }
+              : s,
+          ),
+        )
+        if (clearedDraftIds && clearedDraftIds.size > 0) {
+          setDraftRows((prev) => prev.filter((r) => !clearedDraftIds.has(r.tempId)))
+        }
+      }
+
       // If there are valid unsaved draft rows in Load Studio, persist them to Turso first
       if (validDraftRows.length > 0) {
         await bulkCreatePackages(activeShipment.id, validDraftRows)
         const validIds = new Set(validDraftRows.map((r) => r.tempId))
-        setDraftRows((prev) => prev.filter((r) => !validIds.has(r.tempId)))
         const res = await finalizeAlignmentApi(
           activeShipment.id,
           activeVehicle.id,
@@ -515,6 +548,7 @@ export function App() {
           livePlacement.containerCount ?? 1,
           activeCustomSpec,
         )
+        applyFinalizedResponse(res, validIds)
         await syncShipmentFromBackend(activeShipment.id)
         showToast(
           `Alignment locked & UID-bound QR codes generated for ${res.finalized_count} placed boxes.`,
@@ -547,6 +581,7 @@ export function App() {
         targetContainers,
         activeCustomSpec,
       )
+      applyFinalizedResponse(res)
       await syncShipmentFromBackend(activeShipment.id)
       showToast(
         `Alignment locked & QR codes generated for ${res.finalized_count} placed boxes.`,

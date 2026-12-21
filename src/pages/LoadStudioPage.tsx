@@ -2537,7 +2537,22 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
 
         {/* Sticky Bottom Bar */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] bg-white px-5 py-3">
-          {isDraftMode ? (
+          {isFinalizing ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 rounded border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-1 text-xs font-semibold text-[#1D4ED8]">
+                <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Updating container alignment &amp; hydrating QR records...
+              </span>
+              <button
+                type="button"
+                disabled
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white opacity-45"
+              >
+                <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Syncing...
+              </button>
+            </>
+          ) : isDraftMode ? (
             <>
               <span className="inline-flex items-center gap-1.5 rounded border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-1 text-xs font-semibold text-[#B45309]">
                 <AlertTriangle className="h-3.5 w-3.5" strokeWidth={1.75} />
