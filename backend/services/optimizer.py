@@ -362,6 +362,7 @@ def optimize_load_plan(
                 "fragile": r.box.fragile,
                 "keep_upright": r.box.keep_upright,
                 "stackable": r.box.stackable,
+                "container_index": 1,
                 "pos_x": r.pos_x,
                 "pos_y": r.pos_y,
                 "pos_z": r.pos_z,
@@ -387,4 +388,122 @@ def optimize_load_plan(
             "rear_axle_pct": rear_axle_pct,
             "warnings": warnings,
         },
+    }
+
+
+def optimize_multi_container_plan(
+    boxes: list[OptimizerBoxInput],
+    vehicle: VehicleBounds,
+    min_containers: int = 1,
+    max_containers: int = 20,
+) -> dict[str, Any]:
+    """
+    Deterministic multi-container LIFO packing:
+    Packs boxes into Container 1 first; any overflow boxes that individually fit the vehicle
+    automatically pack into Container 2, Container 3, ... up to max_containers.
+    """
+    target_min = max(1, min(max_containers, int(min_containers or 1)))
+    remaining = list(boxes)
+    containers: list[dict[str, Any]] = []
+    all_placed: list[dict[str, Any]] = []
+    permanent_unplaced: list[dict[str, Any]] = []
+    box_by_id = {b.id: b for b in boxes}
+
+    while remaining and len(containers) < max_containers:
+        c_idx = len(containers) + 1
+        single_res = optimize_load_plan(remaining, vehicle)
+        placed_items = [
+            {**item, "container_index": c_idx}
+            for item in single_res["placed"]
+        ]
+        if not placed_items:
+            # None of the remaining boxes can fit even into an empty container.
+            permanent_unplaced.extend(single_res["unplaced"])
+            remaining = []
+            break
+
+        containers.append(
+            {
+                "container_index": c_idx,
+                "vehicle_id": vehicle.id,
+                "vehicle_name": vehicle.name,
+                "placed": placed_items,
+                "unplaced": [],
+                "metrics": single_res["metrics"],
+            }
+        )
+        all_placed.extend(placed_items)
+
+        unplaced_ids = [u["id"] for u in single_res["unplaced"]]
+        remaining = [box_by_id[uid] for uid in unplaced_ids if uid in box_by_id]
+
+    if remaining:
+        # Exceeded max_containers safety cap
+        for b in remaining:
+            permanent_unplaced.append(
+                {
+                    "id": b.id,
+                    "description": b.description,
+                    "reason": f"Exceeded {max_containers}-container fleet limit",
+                }
+            )
+
+    while len(containers) < target_min:
+        c_idx = len(containers) + 1
+        empty_res = optimize_load_plan([], vehicle)
+        containers.append(
+            {
+                "container_index": c_idx,
+                "vehicle_id": vehicle.id,
+                "vehicle_name": vehicle.name,
+                "placed": [],
+                "unplaced": [],
+                "metrics": empty_res["metrics"],
+            }
+        )
+
+    c_count = len(containers)
+    vehicle_vol = float(vehicle.length_cm) * float(vehicle.width_cm) * float(vehicle.height_cm)
+    total_placed_vol = sum(p["rot_w"] * p["rot_h"] * p["rot_l"] for p in all_placed)
+    total_weight = round(sum(p["weight_kg"] for p in all_placed), 2)
+    total_capacity_vol = vehicle_vol * c_count
+    total_capacity_weight = float(vehicle.max_payload_kg) * c_count
+
+    avg_vol_pct = (
+        round((total_placed_vol / total_capacity_vol) * 100.0, 1)
+        if total_capacity_vol > 0
+        else 0.0
+    )
+    primary_metrics = containers[0]["metrics"]
+    combined_warnings = list(primary_metrics["warnings"])
+    if c_count > 1:
+        combined_warnings = [
+            f"Cargo allocated across {c_count} × {vehicle.name} containers.",
+            *[w for w in combined_warnings if "could not be placed" not in w],
+        ]
+    if permanent_unplaced:
+        combined_warnings.append(
+            f"{len(permanent_unplaced)} package(s) exceed single-{vehicle.name} limits across all containers."
+        )
+
+    return {
+        "vehicle_id": vehicle.id,
+        "container_count": c_count,
+        "placed": all_placed,
+        "unplaced": permanent_unplaced,
+        "metrics": {
+            "volume_utilization_pct": avg_vol_pct,
+            "total_weight_kg": total_weight,
+            "remaining_payload_kg": round(max(0.0, total_capacity_weight - total_weight), 2),
+            "max_payload_kg": total_capacity_weight,
+            "placed_count": len(all_placed),
+            "unplaced_count": len(permanent_unplaced),
+            "cg_x": primary_metrics["cg_x"],
+            "cg_y": primary_metrics["cg_y"],
+            "cg_z": primary_metrics["cg_z"],
+            "front_axle_pct": primary_metrics["front_axle_pct"],
+            "rear_axle_pct": primary_metrics["rear_axle_pct"],
+            "warnings": list(dict.fromkeys(combined_warnings)),
+        },
+        "containers": containers,
     }

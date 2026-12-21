@@ -53,6 +53,7 @@ interface LoadStudioPageProps {
   hasShipment: boolean
   shipmentId: string
   totalStops: number
+  containerCount?: number
   stopsConfig: StopConfig[]
   packages: CargoPackage[]
   draftRows: CargoDraftRow[]
@@ -98,6 +99,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
   hasShipment,
   shipmentId,
   totalStops: initialTotalStops,
+  containerCount: initialContainerCount = 1,
   stopsConfig: initialStopsConfig,
   packages,
   draftRows,
@@ -250,6 +252,10 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
 
   const [isSavingDraft, setIsSavingDraft] = useState(false)
   const [isFinalizing, setIsFinalizing] = useState(false)
+  const [minContainers, setMinContainers] = useState<number>(
+    Math.max(1, initialContainerCount || 1),
+  )
+  const [selectedContainerIdx, setSelectedContainerIdx] = useState<number>(1)
 
   // Right Panel: Optimization state from backend pure-Python optimizer
   const [optimizeResult, setOptimizeResult] = useState<ApiOptimizeResponse | null>(null)
@@ -402,6 +408,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
           shipmentId,
           activeVehicle.id,
           overridePayload,
+          minContainers,
         )
         if (!cancelled) {
           setOptimizeResult(res)
@@ -424,6 +431,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
     alignmentLocked,
     validDraftPkgCount,
     liveCombinedPackages,
+    minContainers,
   ])
 
   const handleVehicleChange = async (nextVehicleId: VehicleId) => {
@@ -450,7 +458,12 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
               receiver_name: p.receiverName,
             }))
           : undefined
-      const res = await optimizeShipmentApi(shipmentId, nextVehicleId, overridePayload)
+      const res = await optimizeShipmentApi(
+        shipmentId,
+        nextVehicleId,
+        overridePayload,
+        minContainers,
+      )
       setOptimizeResult(res)
     } catch {
       // handled cleanly
@@ -503,164 +516,178 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
     optimizeResult !== null &&
     optimizeResult.vehicle_id === activeVehicle.id
 
-  const { viewerBoxes, volumePct, totalWeightKg, cg, frontAxlePct, rearAxlePct, unplacedList, metricWarnings, finalizePlacement } =
-    useMemo(() => {
-      if (shouldUseOptimizeResult && optimizeResult) {
-        const vBoxes: ViewerPlacedBox[] = optimizeResult.placed.map((b) => ({
-          id: b.id,
-          description: b.description,
-          stopNumber: b.stop_number,
-          senderId: b.sender_id,
-          senderName: b.sender_name,
-          weightKg: b.weight_kg,
-          fragile: b.fragile,
-          keepUpright: b.keep_upright,
-          stackable: b.stackable,
-          posX: b.pos_x,
-          posY: b.pos_y,
-          posZ: b.pos_z,
-          rotW: b.rot_w,
-          rotH: b.rot_h,
-          rotL: b.rot_l,
-          loadStep: b.load_step,
-        }))
-        const pkgById = new Map(liveCombinedPackages.map((p) => [p.id, p]))
-        const finPlacement: PlacementResult = {
-          placed: optimizeResult.placed
-            .map((b) => {
-              const orig = pkgById.get(b.id)
-              if (!orig) return null
-              return {
-                ...orig,
-                lengthCm: b.rot_l,
-                widthCm: b.rot_w,
-                heightCm: b.rot_h,
-                loadStep: b.load_step,
-                placedCoords: { x: b.pos_x, y: b.pos_y, z: b.pos_z },
-              }
-            })
-            .filter((x): x is NonNullable<typeof x> => x !== null),
-          unplaced: optimizeResult.unplaced
-            .map((u) => {
-              const orig = pkgById.get(u.id)
-              return orig ? { pkg: orig, reason: u.reason } : null
-            })
-            .filter((x): x is NonNullable<typeof x> => x !== null),
-          volumeUsedCm3: 0,
-          volumeUtilizationPct: optimizeResult.metrics.volume_utilization_pct,
-          totalWeightKg: optimizeResult.metrics.total_weight_kg,
-          payloadUtilizationPct:
-            activeVehicle.maxPayloadKg > 0
-              ? (optimizeResult.metrics.total_weight_kg / activeVehicle.maxPayloadKg) * 100
-              : 0,
-          centerOfGravity: {
-            x: optimizeResult.metrics.cg_x,
-            y: optimizeResult.metrics.cg_y,
-            z: optimizeResult.metrics.cg_z,
-          },
-          frontAxlePct: optimizeResult.metrics.front_axle_pct,
-          rearAxlePct: optimizeResult.metrics.rear_axle_pct,
-          cgStatus:
-            optimizeResult.metrics.warnings.length > 0 ? 'Rear Heavy' : 'Balanced CG',
-        }
-        return {
-          viewerBoxes: vBoxes,
-          volumePct: optimizeResult.metrics.volume_utilization_pct,
-          totalWeightKg: optimizeResult.metrics.total_weight_kg,
-          cg: {
-            x: optimizeResult.metrics.cg_x,
-            y: optimizeResult.metrics.cg_y,
-            z: optimizeResult.metrics.cg_z,
-          },
-          frontAxlePct: optimizeResult.metrics.front_axle_pct,
-          rearAxlePct: optimizeResult.metrics.rear_axle_pct,
-          unplacedList: optimizeResult.unplaced,
-          metricWarnings: optimizeResult.metrics.warnings,
-          finalizePlacement: finPlacement,
-        }
+  const {
+    viewerBoxes,
+    volumePct,
+    totalWeightKg,
+    cg,
+    frontAxlePct,
+    rearAxlePct,
+    unplacedList,
+    metricWarnings,
+    finalizePlacement,
+    containerTabs,
+    activeContainerNumber,
+  } = useMemo(() => {
+    const mapBoxToViewer = (b: {
+      id: string
+      description: string
+      stop_number: number
+      sender_id: string
+      sender_name: string
+      weight_kg: number
+      fragile: boolean
+      keep_upright: boolean
+      stackable: boolean
+      pos_x: number
+      pos_y: number
+      pos_z: number
+      rot_w: number
+      rot_h: number
+      rot_l: number
+      load_step: number
+    }): ViewerPlacedBox => ({
+      id: b.id,
+      description: b.description,
+      stopNumber: b.stop_number,
+      senderId: b.sender_id,
+      senderName: b.sender_name,
+      weightKg: b.weight_kg,
+      fragile: b.fragile,
+      keepUpright: b.keep_upright,
+      stackable: b.stackable,
+      posX: b.pos_x,
+      posY: b.pos_y,
+      posZ: b.pos_z,
+      rotW: b.rot_w,
+      rotH: b.rot_h,
+      rotL: b.rot_l,
+      loadStep: b.load_step,
+    })
+
+    if (shouldUseOptimizeResult && optimizeResult) {
+      const plans =
+        optimizeResult.containers && optimizeResult.containers.length > 0
+          ? optimizeResult.containers
+          : [
+              {
+                container_index: 1,
+                vehicle_id: optimizeResult.vehicle_id,
+                vehicle_name: activeVehicle.name,
+                placed: optimizeResult.placed,
+                unplaced: optimizeResult.unplaced,
+                metrics: optimizeResult.metrics,
+              },
+            ]
+      const activePlan =
+        plans.find((c) => c.container_index === selectedContainerIdx) || plans[0]
+      const vBoxes: ViewerPlacedBox[] = activePlan.placed.map(mapBoxToViewer)
+      const pkgById = new Map(liveCombinedPackages.map((p) => [p.id, p]))
+      const finPlacement: PlacementResult = {
+        containerCount: plans.length,
+        placed: optimizeResult.placed
+          .map((b) => {
+            const orig = pkgById.get(b.id)
+            if (!orig) return null
+            return {
+              ...orig,
+              containerIndex: b.container_index ?? 1,
+              lengthCm: b.rot_l,
+              widthCm: b.rot_w,
+              heightCm: b.rot_h,
+              loadStep: b.load_step,
+              placedCoords: { x: b.pos_x, y: b.pos_y, z: b.pos_z },
+            }
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null),
+        unplaced: optimizeResult.unplaced
+          .map((u) => {
+            const orig = pkgById.get(u.id)
+            return orig ? { pkg: orig, reason: u.reason } : null
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null),
+        volumeUsedCm3: 0,
+        volumeUtilizationPct: optimizeResult.metrics.volume_utilization_pct,
+        totalWeightKg: optimizeResult.metrics.total_weight_kg,
+        payloadUtilizationPct:
+          activeVehicle.maxPayloadKg > 0
+            ? (optimizeResult.metrics.total_weight_kg / activeVehicle.maxPayloadKg) * 100
+            : 0,
+        centerOfGravity: {
+          x: activePlan.metrics.cg_x,
+          y: activePlan.metrics.cg_y,
+          z: activePlan.metrics.cg_z,
+        },
+        frontAxlePct: activePlan.metrics.front_axle_pct,
+        rearAxlePct: activePlan.metrics.rear_axle_pct,
+        cgStatus:
+          optimizeResult.metrics.warnings.length > 0 ? 'Rear Heavy' : 'Balanced CG',
       }
+      return {
+        viewerBoxes: vBoxes,
+        volumePct: activePlan.metrics.volume_utilization_pct,
+        totalWeightKg: activePlan.metrics.total_weight_kg,
+        cg: {
+          x: activePlan.metrics.cg_x,
+          y: activePlan.metrics.cg_y,
+          z: activePlan.metrics.cg_z,
+        },
+        frontAxlePct: activePlan.metrics.front_axle_pct,
+        rearAxlePct: activePlan.metrics.rear_axle_pct,
+        unplacedList: optimizeResult.unplaced,
+        metricWarnings: optimizeResult.metrics.warnings,
+        finalizePlacement: finPlacement,
+        containerTabs: plans.map((c) => ({
+          index: c.container_index,
+          count: c.placed.length,
+          volPct: c.metrics.volume_utilization_pct,
+        })),
+        activeContainerNumber: activePlan.container_index,
+      }
+    }
 
-      // Locked persisted alignment from SQLite
-      if (alignmentLocked && validDraftPkgCount === 0 && packages.length > 0) {
-        const persistedPlaced = packages
-          .filter((p) => p.isPlaced !== false)
-          .sort((a, b) => a.loadStep - b.loadStep)
-        const persistedUnplaced = packages
-          .filter((p) => p.isPlaced === false)
-          .map((p) => ({
-            id: p.id,
-            description: p.description,
-            reason: 'Unplaced in locked alignment',
-          }))
-
-        const vBoxes: ViewerPlacedBox[] = persistedPlaced.map((p, idx) => ({
+    // Locked persisted alignment from SQLite/Turso
+    if (alignmentLocked && validDraftPkgCount === 0 && packages.length > 0) {
+      const persistedPlaced = packages
+        .filter((p) => p.isPlaced !== false)
+        .sort((a, b) => a.loadStep - b.loadStep)
+      const persistedUnplaced = packages
+        .filter((p) => p.isPlaced === false)
+        .map((p) => ({
           id: p.id,
           description: p.description,
-          stopNumber: p.stopNumber,
-          senderId: p.senderId,
-          senderName: p.senderName,
-          weightKg: p.weightKg,
-          fragile: p.fragile,
-          keepUpright: p.keepUpright,
-          stackable: p.stackable,
-          posX: p.coordinates.x,
-          posY: p.coordinates.y,
-          posZ: p.coordinates.z,
-          rotW: p.rotatedDims?.w ?? p.widthCm,
-          rotH: p.rotatedDims?.h ?? p.heightCm,
-          rotL: p.rotatedDims?.l ?? p.lengthCm,
-          loadStep: p.loadStep > 0 ? p.loadStep : idx + 1,
+          reason: 'Unplaced in locked alignment',
         }))
-
-        const vehicleVol =
-          activeVehicle.lengthCm * activeVehicle.widthCm * activeVehicle.heightCm
-        const placedVol = vBoxes.reduce((s, b) => s + b.rotW * b.rotH * b.rotL, 0)
-        const lockedVolPct = vehicleVol > 0 ? (placedVol / vehicleVol) * 100 : 0
-        const lockedWt = vBoxes.reduce((s, b) => s + b.weightKg, 0)
-        const lockedCg =
-          lockedWt > 0
-            ? {
-                x: Math.round(
-                  (vBoxes.reduce((s, b) => s + b.weightKg * (b.posX + b.rotW / 2), 0) /
-                    lockedWt) *
-                    10,
-                ) / 10,
-                y: Math.round(
-                  (vBoxes.reduce((s, b) => s + b.weightKg * (b.posY + b.rotH / 2), 0) /
-                    lockedWt) *
-                    10,
-                ) / 10,
-                z: Math.round(
-                  (vBoxes.reduce((s, b) => s + b.weightKg * (b.posZ + b.rotL / 2), 0) /
-                    lockedWt) *
-                    10,
-                ) / 10,
-              }
-            : {
-                x: Math.round(activeVehicle.widthCm / 2),
-                y: Math.round(activeVehicle.heightCm / 3),
-                z: Math.round(activeVehicle.lengthCm / 2),
-              }
-        const rearPct =
-          activeVehicle.lengthCm > 0
-            ? Math.min(100, Math.max(0, (lockedCg.z / activeVehicle.lengthCm) * 100))
-            : 50
-
+      const maxLockedContainer = Math.max(
+        1,
+        initialContainerCount || 1,
+        ...persistedPlaced.map((p) => p.containerIndex || 1),
+      )
+      const clampedIdx = Math.min(selectedContainerIdx, maxLockedContainer)
+      const vehicleVol =
+        activeVehicle.lengthCm * activeVehicle.widthCm * activeVehicle.heightCm
+      const tabs = Array.from({ length: maxLockedContainer }, (_, i) => {
+        const idx = i + 1
+        const cPkgs = persistedPlaced.filter((p) => (p.containerIndex || 1) === idx)
+        const cVol = cPkgs.reduce(
+          (s, p) =>
+            s +
+            (p.rotatedDims?.w ?? p.widthCm) *
+              (p.rotatedDims?.h ?? p.heightCm) *
+              (p.rotatedDims?.l ?? p.lengthCm),
+          0,
+        )
         return {
-          viewerBoxes: vBoxes,
-          volumePct: Math.round(lockedVolPct * 10) / 10,
-          totalWeightKg: Math.round(lockedWt * 100) / 100,
-          cg: lockedCg,
-          frontAxlePct: Math.round((100 - rearPct) * 10) / 10,
-          rearAxlePct: Math.round(rearPct * 10) / 10,
-          unplacedList: persistedUnplaced,
-          metricWarnings: [] as string[],
-          finalizePlacement: fallbackPlan,
+          index: idx,
+          count: cPkgs.length,
+          volPct: vehicleVol > 0 ? Math.round((cVol / vehicleVol) * 1000) / 10 : 0,
         }
-      }
+      })
 
-      // Initial fallback view before optimizer responds
-      const vBoxes: ViewerPlacedBox[] = fallbackPlan.placed.map((p, idx) => ({
+      const activeLockedPkgs = persistedPlaced.filter(
+        (p) => (p.containerIndex || 1) === clampedIdx,
+      )
+      const vBoxes: ViewerPlacedBox[] = activeLockedPkgs.map((p, idx) => ({
         id: p.id,
         description: p.description,
         stopNumber: p.stopNumber,
@@ -670,31 +697,121 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
         fragile: p.fragile,
         keepUpright: p.keepUpright,
         stackable: p.stackable,
-        posX: p.placedCoords.x,
-        posY: p.placedCoords.y,
-        posZ: p.placedCoords.z,
-        rotW: p.widthCm,
-        rotH: p.heightCm,
-        rotL: p.lengthCm,
-        loadStep: idx + 1,
+        posX: p.coordinates.x,
+        posY: p.coordinates.y,
+        posZ: p.coordinates.z,
+        rotW: p.rotatedDims?.w ?? p.widthCm,
+        rotH: p.rotatedDims?.h ?? p.heightCm,
+        rotL: p.rotatedDims?.l ?? p.lengthCm,
+        loadStep: p.loadStep > 0 ? p.loadStep : idx + 1,
       }))
+
+      const placedVol = vBoxes.reduce((s, b) => s + b.rotW * b.rotH * b.rotL, 0)
+      const lockedVolPct = vehicleVol > 0 ? (placedVol / vehicleVol) * 100 : 0
+      const lockedWt = vBoxes.reduce((s, b) => s + b.weightKg, 0)
+      const lockedCg =
+        lockedWt > 0
+          ? {
+              x:
+                Math.round(
+                  (vBoxes.reduce((s, b) => s + b.weightKg * (b.posX + b.rotW / 2), 0) /
+                    lockedWt) *
+                    10,
+                ) / 10,
+              y:
+                Math.round(
+                  (vBoxes.reduce((s, b) => s + b.weightKg * (b.posY + b.rotH / 2), 0) /
+                    lockedWt) *
+                    10,
+                ) / 10,
+              z:
+                Math.round(
+                  (vBoxes.reduce((s, b) => s + b.weightKg * (b.posZ + b.rotL / 2), 0) /
+                    lockedWt) *
+                    10,
+                ) / 10,
+            }
+          : {
+              x: Math.round(activeVehicle.widthCm / 2),
+              y: Math.round(activeVehicle.heightCm / 3),
+              z: Math.round(activeVehicle.lengthCm / 2),
+            }
+      const rearPct =
+        activeVehicle.lengthCm > 0
+          ? Math.min(100, Math.max(0, (lockedCg.z / activeVehicle.lengthCm) * 100))
+          : 50
 
       return {
         viewerBoxes: vBoxes,
-        volumePct: fallbackPlan.volumeUtilizationPct,
-        totalWeightKg: fallbackPlan.totalWeightKg,
-        cg: fallbackPlan.centerOfGravity,
-        frontAxlePct: fallbackPlan.frontAxlePct,
-        rearAxlePct: fallbackPlan.rearAxlePct,
-        unplacedList: fallbackPlan.unplaced.map((u) => ({
-          id: u.pkg.id,
-          description: u.pkg.description,
-          reason: u.reason,
-        })),
+        volumePct: Math.round(lockedVolPct * 10) / 10,
+        totalWeightKg: Math.round(lockedWt * 100) / 100,
+        cg: lockedCg,
+        frontAxlePct: Math.round((100 - rearPct) * 10) / 10,
+        rearAxlePct: Math.round(rearPct * 10) / 10,
+        unplacedList: persistedUnplaced,
         metricWarnings: [] as string[],
         finalizePlacement: fallbackPlan,
+        containerTabs: tabs,
+        activeContainerNumber: clampedIdx,
       }
-    }, [shouldUseOptimizeResult, optimizeResult, alignmentLocked, validDraftPkgCount, packages, activeVehicle, liveCombinedPackages, fallbackPlan])
+    }
+
+    const emptyTabs = Array.from({ length: Math.max(1, minContainers) }, (_, i) => ({
+      index: i + 1,
+      count: i === 0 ? fallbackPlan.placed.length : 0,
+      volPct: i === 0 ? fallbackPlan.volumeUtilizationPct : 0,
+    }))
+    const clampedFallbackIdx = Math.min(selectedContainerIdx, emptyTabs.length)
+    return {
+      viewerBoxes:
+        clampedFallbackIdx === 1
+          ? fallbackPlan.placed.map((p, idx) => ({
+              id: p.id,
+              description: p.description,
+              stopNumber: p.stopNumber,
+              senderId: p.senderId,
+              senderName: p.senderName,
+              weightKg: p.weightKg,
+              fragile: p.fragile,
+              keepUpright: p.keepUpright,
+              stackable: p.stackable,
+              posX: p.placedCoords.x,
+              posY: p.placedCoords.y,
+              posZ: p.placedCoords.z,
+              rotW: p.widthCm,
+              rotH: p.heightCm,
+              rotL: p.lengthCm,
+              loadStep: idx + 1,
+            }))
+          : [],
+      volumePct: clampedFallbackIdx === 1 ? fallbackPlan.volumeUtilizationPct : 0,
+      totalWeightKg: clampedFallbackIdx === 1 ? fallbackPlan.totalWeightKg : 0,
+      cg: fallbackPlan.centerOfGravity,
+      frontAxlePct: fallbackPlan.frontAxlePct,
+      rearAxlePct: fallbackPlan.rearAxlePct,
+      unplacedList: fallbackPlan.unplaced.map((u) => ({
+        id: u.pkg.id,
+        description: u.pkg.description,
+        reason: u.reason,
+      })),
+      metricWarnings: [] as string[],
+      finalizePlacement: { ...fallbackPlan, containerCount: emptyTabs.length },
+      containerTabs: emptyTabs,
+      activeContainerNumber: clampedFallbackIdx,
+    }
+  }, [
+    shouldUseOptimizeResult,
+    optimizeResult,
+    alignmentLocked,
+    validDraftPkgCount,
+    packages,
+    fallbackPlan,
+    activeVehicle,
+    liveCombinedPackages,
+    selectedContainerIdx,
+    minContainers,
+    initialContainerCount,
+  ])
 
   // Input Handlers
   const applyParseResult = (
@@ -1998,6 +2115,22 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
                 {isRecommending ? 'Evaluating...' : 'Auto-Recommend Truck'}
               </button>
 
+              {!(alignmentLocked && validDraftPkgCount === 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextCount = Math.min(20, containerTabs.length + 1)
+                    setMinContainers(nextCount)
+                    setSelectedContainerIdx(nextCount)
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F1F5F9]"
+                  title="Allocate an additional container/truck for this shipment"
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                  Add Container
+                </button>
+              )}
+
               {isOptimizing && (
                 <span className="font-mono text-[11px] text-[#2563EB]">
                   Optimizing 3D...
@@ -2011,6 +2144,33 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
               <span>CG: <strong className="text-[#0F172A]">{cg.x}/{cg.y}/{cg.z} cm</strong></span>
             </div>
           </div>
+
+          {containerTabs.length > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {containerTabs.map((tab) => {
+                  const active = tab.index === activeContainerNumber
+                  return (
+                    <button
+                      key={tab.index}
+                      type="button"
+                      onClick={() => setSelectedContainerIdx(tab.index)}
+                      className={`rounded px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums transition-colors ${
+                        active
+                          ? 'bg-[#0F172A] text-white'
+                          : 'border border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]'
+                      }`}
+                    >
+                      Container {tab.index} ({tab.count} boxes · {tab.volPct.toFixed(0)}%)
+                    </button>
+                  )
+                })}
+              </div>
+              <span className="font-mono text-[10px] font-semibold text-[#64748B] tabular-nums">
+                {containerTabs.length} containers active
+              </span>
+            </div>
+          )}
 
           {/* Compact Metrics Row */}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">

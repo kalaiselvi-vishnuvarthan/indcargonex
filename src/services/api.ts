@@ -92,6 +92,7 @@ export interface ApiPackageOut {
   keep_upright: boolean
   stackable: boolean
   status: CargoPackage['status']
+  container_index?: number
   load_step: number | null
   pos_x: number
   pos_y: number
@@ -163,6 +164,7 @@ export interface ApiShipmentSummary {
   assigned_sender_uid?: string | null
   assigned_receiver_uid?: string | null
   total_stops?: number
+  container_count?: number
   stops_config?: ApiStopConfigItem[]
   created_at: string
   package_count: number
@@ -178,6 +180,7 @@ export interface ApiShipmentDetail {
   assigned_sender_uid?: string | null
   assigned_receiver_uid?: string | null
   total_stops?: number
+  container_count?: number
   stops_config?: ApiStopConfigItem[]
   created_at: string
   packages: ApiPackageOut[]
@@ -186,6 +189,7 @@ export interface ApiShipmentDetail {
 
 export interface FinalizeBoxPayload {
   package_id: string
+  container_index?: number
   load_step: number
   pos_x: number
   pos_y: number
@@ -210,6 +214,7 @@ export interface ApiOptimizePlacedBox {
   fragile: boolean
   keep_upright: boolean
   stackable: boolean
+  container_index?: number
   pos_x: number
   pos_y: number
   pos_z: number
@@ -240,11 +245,22 @@ export interface ApiOptimizeMetrics {
   warnings: string[]
 }
 
-export interface ApiOptimizeResponse {
+export interface ApiContainerPlan {
+  container_index: number
   vehicle_id: VehicleId
+  vehicle_name: string
   placed: ApiOptimizePlacedBox[]
   unplaced: ApiOptimizeUnplacedBox[]
   metrics: ApiOptimizeMetrics
+}
+
+export interface ApiOptimizeResponse {
+  vehicle_id: VehicleId
+  container_count?: number
+  placed: ApiOptimizePlacedBox[]
+  unplaced: ApiOptimizeUnplacedBox[]
+  metrics: ApiOptimizeMetrics
+  containers?: ApiContainerPlan[]
 }
 
 export interface ApiFinalizeAlignmentResponse {
@@ -567,6 +583,7 @@ export async function optimizeShipmentApi(
     receiver_id: string
     receiver_name: string
   }>,
+  minContainers = 1,
 ): Promise<ApiOptimizeResponse> {
   return requestJson<ApiOptimizeResponse>(
     `/api/shipments/${encodeURIComponent(shipmentId)}/optimize`,
@@ -575,6 +592,7 @@ export async function optimizeShipmentApi(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         vehicle_id: vehicleId,
+        min_containers: Math.max(1, minContainers),
         ...(packagesOverride ? { packages: packagesOverride } : {}),
       }),
     },
@@ -587,6 +605,7 @@ export async function finalizeAlignmentApi(
   placedBoxes: FinalizeBoxPayload[],
   assignedSenderUid?: string | null,
   assignedReceiverUid?: string | null,
+  containerCount = 1,
 ): Promise<ApiFinalizeAlignmentResponse> {
   return requestJson<ApiFinalizeAlignmentResponse>(
     `/api/shipments/${encodeURIComponent(shipmentId)}/finalize-alignment`,
@@ -595,6 +614,7 @@ export async function finalizeAlignmentApi(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         vehicle_id: vehicleId,
+        container_count: Math.max(1, containerCount),
         placed_boxes: placedBoxes,
         ...(assignedSenderUid ? { assigned_sender_uid: assignedSenderUid } : {}),
         ...(assignedReceiverUid ? { assigned_receiver_uid: assignedReceiverUid } : {}),
@@ -777,6 +797,7 @@ export function mapApiShipmentSummary(s: ApiShipmentSummary): ShipmentSummary {
     origin: originPart,
     stops: stopsConfig.map((c) => c.city),
     totalStops: stopsConfig.length,
+    containerCount: Math.max(1, s.container_count || 1),
     stopsConfig,
     vehicleId: s.vehicle_id,
     alignmentLocked: s.alignment_locked,
@@ -810,6 +831,7 @@ export function mapApiPackageToCargo(p: ApiPackageOut): CargoPackage {
     keepUpright: Boolean(p?.keep_upright),
     stackable: p?.stackable !== undefined ? Boolean(p.stackable) : true,
     status: p?.status ?? 'expected',
+    containerIndex: Math.max(1, Number(p?.container_index ?? 1) || 1),
     loadStep: p?.load_step ?? 1,
     isPlaced: p?.load_step !== null && p?.load_step !== undefined,
     rotatedDims:

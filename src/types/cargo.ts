@@ -84,6 +84,7 @@ export interface CargoPackage {
   keepUpright: boolean
   stackable: boolean
   status: PackageStatus
+  containerIndex?: number
   loadStep: number // 1..N
   isPlaced?: boolean
   rotatedDims?: { w: number; h: number; l: number }
@@ -201,6 +202,7 @@ export interface ShipmentSummary {
   origin: string
   stops: string[]
   totalStops: number
+  containerCount?: number
   stopsConfig: StopConfig[]
   vehicleId: VehicleId
   alignmentLocked: boolean
@@ -221,8 +223,9 @@ export interface RolePersona {
 }
 
 export interface PlacementResult {
-  placed: Array<CargoPackage & { placedCoords: CargoCoordinates }>
+  placed: Array<CargoPackage & { placedCoords: CargoCoordinates; containerIndex?: number }>
   unplaced: Array<{ pkg: CargoPackage; reason: string }>
+  containerCount?: number
   volumeUsedCm3: number
   volumeUtilizationPct: number
   totalWeightKg: number

@@ -53,6 +53,26 @@ import type {
 } from './types/cargo'
 import { computeLoadPlan } from './utils/loadPlanner'
 
+function clearClientShipmentCaches(): void {
+  try {
+    for (const store of [window.localStorage, window.sessionStorage]) {
+      const keysToRemove: string[] = []
+      for (let i = 0; i < store.length; i++) {
+        const key = store.key(i)
+        if (
+          key &&
+          /^(indcargonex|activeShipment|shipment|cargo_)/i.test(key)
+        ) {
+          keysToRemove.push(key)
+        }
+      }
+      for (const k of keysToRemove) store.removeItem(k)
+    }
+  } catch {
+    // ignore storage access restrictions
+  }
+}
+
 export function App() {
   const [activeScreen, setActiveScreen] = useState<NavScreen>('overview')
   const [shipments, setShipments] = useState<ShipmentSummary[]>([])
@@ -298,9 +318,19 @@ export function App() {
   )
 
   const handleAuthSuccess = (user: AuthUser, isNew: boolean) => {
+    clearClientShipmentCaches()
+    setShipments([])
+    setActiveShipmentId('')
+    setPackagesByShipment({})
+    setScanEvents([])
+    setDiscrepancies([])
+    setStopSummary([])
+    setDraftRows([])
+    setSelectedDrawerPkgId(null)
+    setFocusedPlannerPkgId(null)
     setAuthUser(user)
     setAuthModalOpen(false)
-    void syncShipmentFromBackend(activeShipmentId || undefined)
+    void syncShipmentFromBackend()
     showToast(
       isNew
         ? `Account created! Your 10-digit UID is ${user.uid}`
@@ -309,6 +339,7 @@ export function App() {
   }
 
   const handleSignOut = () => {
+    clearClientShipmentCaches()
     setAuthToken(null)
     setAuthUser(null)
     setShipments([])
@@ -318,6 +349,8 @@ export function App() {
     setDiscrepancies([])
     setStopSummary([])
     setDraftRows([])
+    setSelectedDrawerPkgId(null)
+    setFocusedPlannerPkgId(null)
     setAuthModalOpen(false)
     showToast('Signed out of session', 'info')
   }
@@ -435,7 +468,8 @@ export function App() {
 
       const placedPayload = livePlacement.placed.map((p, idx) => ({
         package_id: p.id,
-        load_step: idx + 1,
+        container_index: p.containerIndex ?? 1,
+        load_step: p.loadStep > 0 ? p.loadStep : idx + 1,
         pos_x: p.placedCoords.x,
         pos_y: p.placedCoords.y,
         pos_z: p.placedCoords.z,
@@ -443,12 +477,18 @@ export function App() {
         rot_w: p.widthCm,
         rot_h: p.heightCm,
       }))
+      const targetContainers = Math.max(
+        1,
+        livePlacement.containerCount ?? 1,
+        ...placedPayload.map((b) => b.container_index),
+      )
       const res = await finalizeAlignmentApi(
         activeShipment.id,
         activeVehicle.id,
         placedPayload,
         assignedSenderUid,
         assignedReceiverUid,
+        targetContainers,
       )
       await syncShipmentFromBackend(activeShipment.id)
       showToast(
@@ -649,6 +689,7 @@ export function App() {
               hasShipment={hasShipment}
               shipmentId={activeShipment?.id || ''}
               totalStops={activeShipment?.totalStops ?? 1}
+              containerCount={activeShipment?.containerCount ?? 1}
               stopsConfig={activeShipment?.stopsConfig ?? []}
               packages={packages}
               draftRows={draftRows}

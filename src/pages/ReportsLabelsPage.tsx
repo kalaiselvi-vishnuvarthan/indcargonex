@@ -320,7 +320,7 @@ export const ReportsLabelsPage: React.FC<ReportsLabelsPageProps> = ({
                       {pkg.id}
                     </span>
                     <span className="font-mono text-[10px] text-[#64748B]">
-                      STEP #{pkg.loadStep}
+                      C{pkg.containerIndex || 1} · STEP #{pkg.loadStep}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">

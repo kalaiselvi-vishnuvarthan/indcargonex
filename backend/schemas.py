@@ -178,6 +178,7 @@ class PackageOut(BaseModel):
     keep_upright: bool
     stackable: bool
     status: str
+    container_index: int = 1
     load_step: int | None
     pos_x: float
     pos_y: float
@@ -224,6 +225,7 @@ class ShipmentSummaryOut(BaseModel):
     assigned_sender_uid: str | None = None
     assigned_receiver_uid: str | None = None
     total_stops: int = 1
+    container_count: int = 1
     stops_config: list[StopConfigItem] = Field(default_factory=list)
     created_at: datetime
     package_count: int
@@ -239,6 +241,7 @@ class ShipmentDetailOut(BaseModel):
     assigned_sender_uid: str | None = None
     assigned_receiver_uid: str | None = None
     total_stops: int = 1
+    container_count: int = 1
     stops_config: list[StopConfigItem] = Field(default_factory=list)
     created_at: datetime
     vehicle: VehicleOut
@@ -258,6 +261,7 @@ class ShipmentCreateRequest(BaseModel):
 
 class FinalizeAlignmentBoxInput(BaseModel):
     package_id: str
+    container_index: int = Field(default=1, ge=1)
     load_step: int = Field(ge=1)
     pos_x: float
     pos_y: float
@@ -269,6 +273,7 @@ class FinalizeAlignmentBoxInput(BaseModel):
 
 class FinalizeAlignmentRequest(BaseModel):
     vehicle_id: str
+    container_count: int = Field(default=1, ge=1, le=20)
     placed_boxes: list[FinalizeAlignmentBoxInput] = Field(default_factory=list)
     assigned_sender_uid: str | None = None
     assigned_receiver_uid: str | None = None
@@ -294,6 +299,7 @@ class OptimizePackageOverride(BaseModel):
 class OptimizeRequest(BaseModel):
     vehicle_id: str
     packages: list[OptimizePackageOverride] | None = None
+    min_containers: int = Field(default=1, ge=1, le=20)
 
 
 class OptimizePlacedBoxOut(BaseModel):
@@ -311,6 +317,7 @@ class OptimizePlacedBoxOut(BaseModel):
     fragile: bool
     keep_upright: bool
     stackable: bool
+    container_index: int = 1
     pos_x: float
     pos_y: float
     pos_z: float
@@ -341,11 +348,22 @@ class OptimizeMetricsOut(BaseModel):
     warnings: list[str]
 
 
-class OptimizeResponse(BaseModel):
+class ContainerPlanOut(BaseModel):
+    container_index: int
     vehicle_id: str
+    vehicle_name: str
     placed: list[OptimizePlacedBoxOut]
     unplaced: list[OptimizeUnplacedBoxOut]
     metrics: OptimizeMetricsOut
+
+
+class OptimizeResponse(BaseModel):
+    vehicle_id: str
+    container_count: int = 1
+    placed: list[OptimizePlacedBoxOut]
+    unplaced: list[OptimizeUnplacedBoxOut]
+    metrics: OptimizeMetricsOut
+    containers: list[ContainerPlanOut] = Field(default_factory=list)
 
 
 class FinalizeAlignmentResponse(BaseModel):

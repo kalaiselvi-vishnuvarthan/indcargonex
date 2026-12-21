@@ -73,7 +73,12 @@ from services.auth import (
 )
 from services.file_parser import parse_spreadsheet_file
 from services.gemini_parser import parse_natural_language_text, parse_pdf_document
-from services.optimizer import OptimizerBoxInput, VehicleBounds, optimize_load_plan
+from services.optimizer import (
+    OptimizerBoxInput,
+    VehicleBounds,
+    optimize_load_plan,
+    optimize_multi_container_plan,
+)
 from services.qr_service import (
     generate_qr_label_png,
     generate_signed_qr_token,
@@ -304,6 +309,7 @@ def _row_to_package_out(
         keep_upright=bool(row["keep_upright"]),
         stackable=bool(row["stackable"]),
         status=row["status"],
+        container_index=max(1, int(row.get("container_index") or 1)),
         load_step=int(row["load_step"]) if row.get("load_step") is not None else None,
         pos_x=float(row.get("pos_x") or 0.0),
         pos_y=float(row.get("pos_y") or 0.0),
@@ -346,6 +352,52 @@ def _load_users_map() -> dict[str, dict[str, Any]]:
 def _load_users_by_uid_map() -> dict[str, dict[str, Any]]:
     rows = query_all("SELECT id, uid, name, email, organization, role FROM users WHERE uid IS NOT NULL")
     return {str(r["uid"]): r for r in rows}
+
+
+def _is_package_visible_to_user(pkg: dict[str, Any], user_uid: str) -> bool:
+    if not user_uid or user_uid == "0000000000":
+        return False
+    p_s = str(pkg.get("assigned_sender_uid") or "").strip()
+    p_r = str(pkg.get("assigned_receiver_uid") or "").strip()
+    return p_s == user_uid or p_r == user_uid
+
+
+def _is_shipment_owner(shipment: dict[str, Any], user_uid: str) -> bool:
+    creator_uid = str(shipment.get("created_by_uid") or "").strip()
+    return bool(
+        user_uid
+        and user_uid != "0000000000"
+        and creator_uid
+        and creator_uid != "0000000000"
+        and creator_uid == user_uid
+    )
+
+
+def _require_shipment_access(
+    shipment_id: str,
+    current_user: dict[str, Any],
+    *,
+    require_owner: bool = False,
+) -> tuple[dict[str, Any], list[dict[str, Any]], bool]:
+    shipment = query_one("SELECT * FROM shipments WHERE id = ?", [shipment_id])
+    if not shipment:
+        raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
+
+    user_uid = str(current_user.get("uid") or "").strip()
+    pkg_rows = query_all(
+        "SELECT * FROM packages WHERE shipment_id = ? ORDER BY id ASC",
+        [shipment_id],
+    )
+    if _is_shipment_owner(shipment, user_uid):
+        return shipment, pkg_rows, True
+
+    visible_pkgs = [p for p in pkg_rows if _is_package_visible_to_user(p, user_uid)]
+    if not visible_pkgs or require_owner:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied: you do not own or belong to this shipment.",
+        )
+    return shipment, visible_pkgs, False
 
 
 def _build_discrepancy_items(
@@ -771,34 +823,47 @@ def list_vehicles() -> list[VehicleOut]:
 
 @app.get("/api/shipments", response_model=list[ShipmentSummaryOut])
 def list_shipments(
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> list[ShipmentSummaryOut]:
+    user_uid = str(current_user.get("uid") or "").strip()
+    if not user_uid or user_uid == "0000000000":
+        return []
+
     shps = query_all(
         """
         SELECT s.id, s.title, s.vehicle_id, v.name AS vehicle_name, s.status, s.alignment_locked,
-               s.assigned_sender_uid, s.assigned_receiver_uid, s.total_stops, s.stops_json, s.created_at
+               s.created_by_uid, s.assigned_sender_uid, s.assigned_receiver_uid,
+               s.total_stops, s.container_count, s.stops_json, s.created_at
         FROM shipments s
         LEFT JOIN vehicles v ON v.id = s.vehicle_id
         ORDER BY s.created_at DESC
         """
     )
-    pkgs = query_all("SELECT shipment_id, stop_number FROM packages")
-    counts_by_shp: dict[str, dict[str, int]] = {}
-    totals_by_shp: dict[str, int] = {}
+    pkgs = query_all(
+        "SELECT id, shipment_id, stop_number, assigned_sender_uid, assigned_receiver_uid FROM packages"
+    )
+    pkgs_by_shp: dict[str, list[dict[str, Any]]] = {}
     for p in pkgs:
-        sid = p["shipment_id"]
-        totals_by_shp[sid] = totals_by_shp.get(sid, 0) + 1
-        sc = counts_by_shp.setdefault(sid, {})
-        k = str(p["stop_number"])
-        sc[k] = sc.get(k, 0) + 1
+        pkgs_by_shp.setdefault(p["shipment_id"], []).append(p)
 
     out: list[ShipmentSummaryOut] = []
     for s in shps:
+        shp_pkgs = pkgs_by_shp.get(s["id"], [])
+        is_owner = _is_shipment_owner(s, user_uid)
+        visible_pkgs = (
+            shp_pkgs
+            if is_owner
+            else [p for p in shp_pkgs if _is_package_visible_to_user(p, user_uid)]
+        )
+        if not is_owner and not visible_pkgs:
+            continue
+
         t_stops = max(1, int(s.get("total_stops") or 1))
         cfg = _parse_stops_config(s.get("stops_json"), t_stops)
-        sc = dict(counts_by_shp.get(s["id"], {}))
-        for n in range(1, t_stops + 1):
-            sc.setdefault(str(n), 0)
+        sc: dict[str, int] = {str(n): 0 for n in range(1, t_stops + 1)}
+        for vp in visible_pkgs:
+            k = str(vp["stop_number"])
+            sc[k] = sc.get(k, 0) + 1
         out.append(
             ShipmentSummaryOut(
                 id=s["id"],
@@ -810,9 +875,10 @@ def list_shipments(
                 assigned_sender_uid=s.get("assigned_sender_uid"),
                 assigned_receiver_uid=s.get("assigned_receiver_uid"),
                 total_stops=len(cfg),
+                container_count=max(1, int(s.get("container_count") or 1)),
                 stops_config=cfg,
                 created_at=_parse_iso_dt(s["created_at"]),
-                package_count=totals_by_shp.get(s["id"], 0),
+                package_count=len(visible_pkgs),
                 stop_counts=sc,
             )
         )
@@ -822,7 +888,7 @@ def list_shipments(
 @app.post("/api/shipments", response_model=ShipmentSummaryOut)
 def create_shipment(
     payload: ShipmentCreateRequest,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> ShipmentSummaryOut:
     vehicle = query_one("SELECT id, name FROM vehicles WHERE id = ?", [payload.vehicle_id])
     if not vehicle:
@@ -863,15 +929,17 @@ def create_shipment(
     now_iso = datetime.now(timezone.utc).isoformat()
     full_title = f"{new_id} · {payload.title.strip()}"
     stops_json_str = json.dumps([c.model_dump() for c in stops_cfg])
+    creator_uid = str(current_user.get("uid") or "").strip()
 
     execute(
         """
         INSERT INTO shipments (
-            id, title, vehicle_id, status, alignment_locked, assigned_sender_uid, assigned_receiver_uid,
-            total_stops, stops_json, finalized_at, created_at
-        ) VALUES (?, ?, ?, 'draft', 0, ?, ?, ?, ?, NULL, ?)
+            id, title, vehicle_id, status, alignment_locked, created_by_uid,
+            assigned_sender_uid, assigned_receiver_uid, total_stops, container_count,
+            stops_json, finalized_at, created_at
+        ) VALUES (?, ?, ?, 'draft', 0, ?, ?, ?, ?, 1, ?, NULL, ?)
         """,
-        [new_id, full_title, vehicle["id"], s_uid, r_uid, total_stops, stops_json_str, now_iso],
+        [new_id, full_title, vehicle["id"], creator_uid, s_uid, r_uid, total_stops, stops_json_str, now_iso],
     )
 
     return ShipmentSummaryOut(
@@ -884,6 +952,7 @@ def create_shipment(
         assigned_sender_uid=s_uid,
         assigned_receiver_uid=r_uid,
         total_stops=total_stops,
+        container_count=1,
         stops_config=stops_cfg,
         created_at=_parse_iso_dt(now_iso),
         package_count=0,
@@ -895,20 +964,12 @@ def create_shipment(
 def update_shipment_stops(
     shipment_id: str,
     payload: ShipmentStopsUpdateRequest,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> ShipmentSummaryOut:
-    shipment = query_one(
-        """
-        SELECT s.id, s.title, s.vehicle_id, v.name AS vehicle_name, s.status, s.alignment_locked,
-               s.assigned_sender_uid, s.assigned_receiver_uid, s.created_at
-        FROM shipments s
-        LEFT JOIN vehicles v ON v.id = s.vehicle_id
-        WHERE s.id = ?
-        """,
-        [shipment_id],
+    shipment, pkg_rows, _is_owner = _require_shipment_access(
+        shipment_id, current_user, require_owner=True
     )
-    if not shipment:
-        raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
+    veh_row = query_one("SELECT name FROM vehicles WHERE id = ?", [shipment["vehicle_id"]])
 
     for s in payload.stops_config:
         if s.receiver_uid and not is_valid_10_digit_uid(s.receiver_uid):
@@ -938,12 +999,13 @@ def update_shipment_stops(
         id=shipment["id"],
         title=shipment["title"],
         vehicle_id=shipment["vehicle_id"],
-        vehicle_name=shipment.get("vehicle_name") or shipment["vehicle_id"],
+        vehicle_name=(veh_row["name"] if veh_row else None) or shipment["vehicle_id"],
         status=shipment["status"],
         alignment_locked=bool(shipment["alignment_locked"]),
         assigned_sender_uid=shipment.get("assigned_sender_uid"),
         assigned_receiver_uid=shipment.get("assigned_receiver_uid"),
         total_stops=total_stops,
+        container_count=max(1, int(shipment.get("container_count") or 1)),
         stops_config=stops_cfg,
         created_at=_parse_iso_dt(shipment["created_at"]),
         package_count=len(pkg_rows),
@@ -954,18 +1016,11 @@ def update_shipment_stops(
 @app.get("/api/shipments/{shipment_id}", response_model=ShipmentDetailOut)
 def get_shipment_detail(
     shipment_id: str,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> ShipmentDetailOut:
-    shipment = query_one(
-        """
-        SELECT id, title, vehicle_id, status, alignment_locked, assigned_sender_uid, assigned_receiver_uid,
-               total_stops, stops_json, created_at
-        FROM shipments WHERE id = ?
-        """,
-        [shipment_id],
+    shipment, pkg_rows, is_owner = _require_shipment_access(
+        shipment_id, current_user, require_owner=False
     )
-    if not shipment:
-        raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
 
     vehicle = query_one(
         "SELECT id, name, length_cm, width_cm, height_cm, max_payload_kg FROM vehicles WHERE id = ?",
@@ -975,13 +1030,15 @@ def get_shipment_detail(
         raise HTTPException(status_code=404, detail=f"Vehicle '{shipment['vehicle_id']}' not found.")
 
     users_by_id = _load_users_map()
-    pkg_rows = query_all(
-        "SELECT * FROM packages WHERE shipment_id = ? ORDER BY id ASC",
-        [shipment_id],
-    )
-    event_rows = query_all(
+    all_events = query_all(
         "SELECT * FROM scan_events WHERE shipment_id = ? ORDER BY timestamp DESC",
         [shipment_id],
+    )
+    visible_pkg_ids = {p["id"] for p in pkg_rows}
+    event_rows = (
+        all_events
+        if is_owner
+        else [ev for ev in all_events if ev["package_id"] in visible_pkg_ids]
     )
 
     latest_scan_map: dict[str, str] = {}
@@ -1025,6 +1082,7 @@ def get_shipment_detail(
         assigned_sender_uid=shipment.get("assigned_sender_uid"),
         assigned_receiver_uid=shipment.get("assigned_receiver_uid"),
         total_stops=total_stops,
+        container_count=max(1, int(shipment.get("container_count") or 1)),
         stops_config=stops_cfg,
         created_at=_parse_iso_dt(shipment["created_at"]),
         vehicle=VehicleOut(**vehicle),
@@ -1095,12 +1153,9 @@ def bulk_create_packages(
     payload: BulkPackagesRequest,
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> BulkPackagesResponse:
-    shipment = query_one(
-        "SELECT id, assigned_sender_uid, assigned_receiver_uid, total_stops, stops_json FROM shipments WHERE id = ?",
-        [shipment_id],
+    shipment, _existing_pkgs, _is_owner = _require_shipment_access(
+        shipment_id, current_user, require_owner=True
     )
-    if not shipment:
-        raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
 
     stops_cfg = _parse_stops_config(
         shipment.get("stops_json"),
@@ -1215,14 +1270,11 @@ def bulk_create_packages(
 def optimize_shipment_load(
     shipment_id: str,
     payload: OptimizeRequest,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> OptimizeResponse:
-    shipment = query_one(
-        "SELECT id, alignment_locked FROM shipments WHERE id = ?",
-        [shipment_id],
+    shipment, db_pkgs, _is_owner = _require_shipment_access(
+        shipment_id, current_user, require_owner=True
     )
-    if not shipment:
-        raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
 
     vehicle = query_one(
         "SELECT id, name, length_cm, width_cm, height_cm, max_payload_kg FROM vehicles WHERE id = ?",
@@ -1241,7 +1293,6 @@ def optimize_shipment_load(
     )
 
     users_by_id = _load_users_map()
-    db_pkgs = query_all("SELECT * FROM packages WHERE shipment_id = ? ORDER BY id ASC", [shipment_id])
 
     if payload.packages is not None:
         boxes = [
@@ -1288,21 +1339,29 @@ def optimize_shipment_load(
             for p in db_pkgs
         ]
 
-    result = optimize_load_plan(boxes, veh_bounds)
+    result = optimize_multi_container_plan(
+        boxes,
+        veh_bounds,
+        min_containers=payload.min_containers,
+    )
     placed_by_id = {b["id"]: b for b in result["placed"]}
+    c_count = max(1, int(result.get("container_count") or 1))
     is_locked = bool(shipment["alignment_locked"])
 
     stmts: list[tuple[str, list[Any]]] = []
     if not is_locked:
         stmts.append(
             (
-                "UPDATE shipments SET vehicle_id = ?, status = 'draft', finalized_at = NULL WHERE id = ?",
-                [vehicle["id"], shipment_id],
+                "UPDATE shipments SET vehicle_id = ?, container_count = ?, status = 'draft', finalized_at = NULL WHERE id = ?",
+                [vehicle["id"], c_count, shipment_id],
             )
         )
     else:
         stmts.append(
-            ("UPDATE shipments SET vehicle_id = ? WHERE id = ?", [vehicle["id"], shipment_id])
+            (
+                "UPDATE shipments SET vehicle_id = ?, container_count = ? WHERE id = ?",
+                [vehicle["id"], c_count, shipment_id],
+            )
         )
 
     for pkg in db_pkgs:
@@ -1311,8 +1370,9 @@ def optimize_shipment_load(
             if is_locked:
                 stmts.append(
                     (
-                        "UPDATE packages SET load_step=?, pos_x=?, pos_y=?, pos_z=?, rot_w=?, rot_h=?, rot_l=? WHERE id=?",
+                        "UPDATE packages SET container_index=?, load_step=?, pos_x=?, pos_y=?, pos_z=?, rot_w=?, rot_h=?, rot_l=? WHERE id=?",
                         [
+                            match.get("container_index", 1),
                             match["load_step"],
                             match["pos_x"],
                             match["pos_y"],
@@ -1327,8 +1387,9 @@ def optimize_shipment_load(
             else:
                 stmts.append(
                     (
-                        "UPDATE packages SET qr_token=NULL, load_step=?, pos_x=?, pos_y=?, pos_z=?, rot_w=?, rot_h=?, rot_l=? WHERE id=?",
+                        "UPDATE packages SET qr_token=NULL, container_index=?, load_step=?, pos_x=?, pos_y=?, pos_z=?, rot_w=?, rot_h=?, rot_l=? WHERE id=?",
                         [
+                            match.get("container_index", 1),
                             match["load_step"],
                             match["pos_x"],
                             match["pos_y"],
@@ -1343,12 +1404,12 @@ def optimize_shipment_load(
         else:
             if is_locked:
                 stmts.append(
-                    ("UPDATE packages SET load_step=NULL, pos_x=0, pos_y=0, pos_z=0 WHERE id=?", [pkg["id"]])
+                    ("UPDATE packages SET container_index=1, load_step=NULL, pos_x=0, pos_y=0, pos_z=0 WHERE id=?", [pkg["id"]])
                 )
             else:
                 stmts.append(
                     (
-                        "UPDATE packages SET qr_token=NULL, load_step=NULL, pos_x=0, pos_y=0, pos_z=0 WHERE id=?",
+                        "UPDATE packages SET qr_token=NULL, container_index=1, load_step=NULL, pos_x=0, pos_y=0, pos_z=0 WHERE id=?",
                         [pkg["id"]],
                     )
                 )
@@ -1361,14 +1422,11 @@ def optimize_shipment_load(
 def finalize_shipment_alignment(
     shipment_id: str,
     payload: FinalizeAlignmentRequest | None = None,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> FinalizeAlignmentResponse:
-    shipment = query_one(
-        "SELECT id, vehicle_id, assigned_sender_uid, assigned_receiver_uid FROM shipments WHERE id = ?",
-        [shipment_id],
+    shipment, pkg_rows, _is_owner = _require_shipment_access(
+        shipment_id, current_user, require_owner=True
     )
-    if not shipment:
-        raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
 
     users_by_id = _load_users_map()
     users_by_uid = _load_users_by_uid_map()
@@ -1391,7 +1449,6 @@ def finalize_shipment_alignment(
     if not vehicle:
         raise HTTPException(status_code=404, detail=f"Vehicle '{target_vehicle_id}' not found.")
 
-    pkg_rows = query_all("SELECT * FROM packages WHERE shipment_id = ? ORDER BY id ASC", [shipment_id])
     if not pkg_rows:
         raise HTTPException(
             status_code=400,
@@ -1399,6 +1456,10 @@ def finalize_shipment_alignment(
         )
 
     placed_map = {b.package_id: b for b in payload.placed_boxes} if payload else {}
+    target_containers = max(
+        1,
+        int((payload.container_count if payload else None) or shipment.get("container_count") or 1),
+    )
     if not placed_map:
         veh_bounds = VehicleBounds(
             id=vehicle["id"],
@@ -1424,10 +1485,13 @@ def finalize_shipment_alignment(
             )
             for p in pkg_rows
         ]
-        opt_res = optimize_load_plan(boxes, veh_bounds)
+        opt_res = optimize_multi_container_plan(boxes, veh_bounds, min_containers=target_containers)
         opt_by_id = {b["id"]: b for b in opt_res["placed"]}
+        final_container_count = max(target_containers, int(opt_res.get("container_count") or 1))
     else:
         opt_by_id = {}
+        max_c_placed = max((b.container_index for b in placed_map.values()), default=1)
+        final_container_count = max(target_containers, max_c_placed)
 
     valid_placed_count = 0
     for pkg in pkg_rows:
@@ -1452,13 +1516,13 @@ def finalize_shipment_alignment(
         (
             """
             UPDATE shipments
-            SET vehicle_id = ?, alignment_locked = 1, status = 'finalized',
+            SET vehicle_id = ?, alignment_locked = 1, status = 'finalized', container_count = ?,
                 assigned_sender_uid = COALESCE(?, assigned_sender_uid),
                 assigned_receiver_uid = COALESCE(?, assigned_receiver_uid),
                 finalized_at = ?
             WHERE id = ?
             """,
-            [vehicle["id"], override_s_uid, override_r_uid, now_iso, shipment_id],
+            [vehicle["id"], final_container_count, override_s_uid, override_r_uid, now_iso, shipment_id],
         )
     ]
 
@@ -1467,16 +1531,19 @@ def finalize_shipment_alignment(
         opt_box = opt_by_id.get(pkg["id"])
 
         if box_input is not None:
+            c_index = max(1, int(box_input.container_index or 1))
             load_step = box_input.load_step
             pos_x, pos_y, pos_z = box_input.pos_x, box_input.pos_y, box_input.pos_z
             rot_l, rot_w, rot_h = box_input.rot_l, box_input.rot_w, box_input.rot_h
             is_placed = True
         elif opt_box is not None:
+            c_index = max(1, int(opt_box.get("container_index") or 1))
             load_step = opt_box["load_step"]
             pos_x, pos_y, pos_z = opt_box["pos_x"], opt_box["pos_y"], opt_box["pos_z"]
             rot_l, rot_w, rot_h = opt_box["rot_l"], opt_box["rot_w"], opt_box["rot_h"]
             is_placed = True
         else:
+            c_index = 1
             load_step = None
             pos_x, pos_y, pos_z = 0.0, 0.0, 0.0
             rot_l = float(pkg["length_cm"])
@@ -1517,7 +1584,7 @@ def finalize_shipment_alignment(
                 """
                 UPDATE packages
                 SET qr_token = ?, sender_id = ?, receiver_id = ?, assigned_sender_uid = ?, assigned_receiver_uid = ?,
-                    load_step = ?, pos_x = ?, pos_y = ?, pos_z = ?, rot_l = ?, rot_w = ?, rot_h = ?
+                    container_index = ?, load_step = ?, pos_x = ?, pos_y = ?, pos_z = ?, rot_l = ?, rot_w = ?, rot_h = ?
                 WHERE id = ?
                 """,
                 [
@@ -1526,6 +1593,7 @@ def finalize_shipment_alignment(
                     pkg_receiver_id,
                     pkg_s_uid or None,
                     pkg_r_uid or None,
+                    c_index,
                     load_step,
                     pos_x,
                     pos_y,
@@ -1556,11 +1624,9 @@ def finalize_shipment_alignment(
 @app.post("/api/shipments/{shipment_id}/unlock-alignment")
 def unlock_shipment_alignment(
     shipment_id: str,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, object]:
-    shipment = query_one("SELECT id FROM shipments WHERE id = ?", [shipment_id])
-    if not shipment:
-        raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
+    _require_shipment_access(shipment_id, current_user, require_owner=True)
 
     batch_execute(
         [
@@ -1610,12 +1676,9 @@ def verify_signed_qr_scan(
     if cp_norm not in ("depart", "collected", "collection", "delivered", "received"):
         enforce_checkpoint_rbac(current_user["role"], cp_norm)
 
-    shipment = query_one(
-        "SELECT id, alignment_locked FROM shipments WHERE id = ?",
-        [payload.shipment_id],
+    shipment, _visible_pkgs, _is_owner = _require_shipment_access(
+        payload.shipment_id, current_user, require_owner=False
     )
-    if not shipment:
-        raise HTTPException(status_code=404, detail=f"Shipment '{payload.shipment_id}' not found.")
     if not bool(shipment["alignment_locked"]):
         raise HTTPException(
             status_code=400,
@@ -1844,17 +1907,22 @@ def verify_signed_qr_scan(
 @app.get("/api/shipments/{shipment_id}/custody", response_model=CustodyResponse)
 def get_shipment_custody(
     shipment_id: str,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> CustodyResponse:
-    shipment = query_one("SELECT id, total_stops, stops_json FROM shipments WHERE id = ?", [shipment_id])
-    if not shipment:
-        raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
+    shipment, pkg_rows, is_owner = _require_shipment_access(
+        shipment_id, current_user, require_owner=False
+    )
 
     users_by_id = _load_users_map()
-    pkg_rows = query_all("SELECT * FROM packages WHERE shipment_id = ? ORDER BY id ASC", [shipment_id])
-    event_rows = query_all(
+    all_events = query_all(
         "SELECT * FROM scan_events WHERE shipment_id = ? ORDER BY timestamp DESC",
         [shipment_id],
+    )
+    visible_pkg_ids = {p["id"] for p in pkg_rows}
+    event_rows = (
+        all_events
+        if is_owner
+        else [ev for ev in all_events if ev["package_id"] in visible_pkg_ids]
     )
 
     pkg_map = {p["id"]: p for p in pkg_rows}
@@ -1901,12 +1969,13 @@ def get_shipment_custody(
 def update_discrepancy_review_status(
     event_id: str,
     payload: DiscrepancyReviewUpdateRequest,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, str]:
     clean_id = event_id.removeprefix("DISC-")
-    ev = query_one("SELECT id FROM scan_events WHERE id = ?", [clean_id])
+    ev = query_one("SELECT id, shipment_id FROM scan_events WHERE id = ?", [clean_id])
     if not ev:
         raise HTTPException(status_code=404, detail=f"Scan event '{clean_id}' not found.")
+    _require_shipment_access(ev["shipment_id"], current_user, require_owner=False)
 
     execute(
         "UPDATE scan_events SET review_status = ? WHERE id = ?",
@@ -1919,11 +1988,12 @@ def update_discrepancy_review_status(
 def update_package(
     package_id: str,
     payload: PackageUpdateRequest,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> PackageOut:
     pkg = query_one("SELECT * FROM packages WHERE id = ?", [package_id])
     if not pkg:
         raise HTTPException(status_code=404, detail=f"Package '{package_id}' not found.")
+    _require_shipment_access(pkg["shipment_id"], current_user, require_owner=True)
 
     update_data = payload.model_dump(exclude_unset=True)
     if not update_data:
@@ -1951,11 +2021,12 @@ def update_package(
 @app.delete("/api/packages/{package_id}")
 def delete_package(
     package_id: str,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, str]:
-    pkg = query_one("SELECT id FROM packages WHERE id = ?", [package_id])
+    pkg = query_one("SELECT id, shipment_id FROM packages WHERE id = ?", [package_id])
     if not pkg:
         raise HTTPException(status_code=404, detail=f"Package '{package_id}' not found.")
+    _require_shipment_access(pkg["shipment_id"], current_user, require_owner=True)
     execute("DELETE FROM packages WHERE id = ?", [package_id])
     return {"status": "deleted", "package_id": package_id}
 
@@ -1971,11 +2042,9 @@ def delete_package(
 def recommend_vehicle_for_shipment(
     shipment_id: str,
     payload: RecommendVehicleRequest | None = None,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> list[VehicleRecommendationOut]:
-    shipment = query_one("SELECT id FROM shipments WHERE id = ?", [shipment_id])
-    if not shipment:
-        raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
+    _require_shipment_access(shipment_id, current_user, require_owner=True)
 
     vehicles = query_all(
         """
@@ -2094,21 +2163,31 @@ def recommend_vehicle_for_shipment(
 @app.get("/api/shipments/{shipment_id}/export/manifest-csv")
 def export_shipment_manifest_csv(
     shipment_id: str,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> Response:
-    shipment = query_one("SELECT id FROM shipments WHERE id = ?", [shipment_id])
-    if not shipment:
-        raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
+    _shipment, visible_pkgs, is_owner = _require_shipment_access(
+        shipment_id, current_user, require_owner=False
+    )
 
     users_by_id = _load_users_map()
-    pkg_rows = query_all(
-        """
-        SELECT * FROM packages
-        WHERE shipment_id = ?
-        ORDER BY COALESCE(load_step, 999999) ASC, id ASC
-        """,
-        [shipment_id],
-    )
+    if is_owner:
+        pkg_rows = query_all(
+            """
+            SELECT * FROM packages
+            WHERE shipment_id = ?
+            ORDER BY COALESCE(container_index, 1) ASC, COALESCE(load_step, 999999) ASC, id ASC
+            """,
+            [shipment_id],
+        )
+    else:
+        pkg_rows = sorted(
+            visible_pkgs,
+            key=lambda p: (
+                int(p.get("container_index") or 1),
+                int(p["load_step"]) if p.get("load_step") is not None else 999999,
+                p["id"],
+            ),
+        )
 
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -2171,16 +2250,22 @@ def export_shipment_manifest_csv(
 @app.get("/api/shipments/{shipment_id}/export/audit-csv")
 def export_shipment_audit_csv(
     shipment_id: str,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> Response:
-    shipment = query_one("SELECT id FROM shipments WHERE id = ?", [shipment_id])
-    if not shipment:
-        raise HTTPException(status_code=404, detail=f"Shipment '{shipment_id}' not found.")
+    _shipment, pkg_rows, is_owner = _require_shipment_access(
+        shipment_id, current_user, require_owner=False
+    )
 
     users_by_id = _load_users_map()
-    event_rows = query_all(
+    all_events = query_all(
         "SELECT * FROM scan_events WHERE shipment_id = ? ORDER BY timestamp DESC",
         [shipment_id],
+    )
+    visible_pkg_ids = {p["id"] for p in pkg_rows}
+    event_rows = (
+        all_events
+        if is_owner
+        else [ev for ev in all_events if ev["package_id"] in visible_pkg_ids]
     )
 
     buf = io.StringIO()

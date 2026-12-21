@@ -43,9 +43,11 @@ class Shipment(Base):
     vehicle_id: Mapped[str] = mapped_column(ForeignKey("vehicles.id"), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="in_transit")
     alignment_locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_by_uid: Mapped[str | None] = mapped_column(String(10), nullable=True)
     assigned_sender_uid: Mapped[str | None] = mapped_column(String(10), nullable=True)
     assigned_receiver_uid: Mapped[str | None] = mapped_column(String(10), nullable=True)
     total_stops: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    container_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     stops_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     finalized_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, default=None
@@ -85,6 +87,7 @@ class Package(Base):
     keep_upright: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     stackable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="expected")
+    container_index: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     load_step: Mapped[int | None] = mapped_column(Integer, nullable=True)
     pos_x: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     pos_y: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
