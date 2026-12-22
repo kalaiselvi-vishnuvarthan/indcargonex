@@ -1,17 +1,57 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, Info, X } from 'lucide-react'
 import { Header } from './components/layout/Header'
 import { Sidebar } from './components/layout/Sidebar'
+import { ContainerSwitcherBar } from './components/network/ContainerSwitcherBar'
 import { AuthModal } from './components/ui/AuthModal'
 import { ErrorBoundary } from './components/ui/ErrorBoundary'
 import { NewShipmentModal } from './components/ui/NewShipmentModal'
 import { PackageDetailDrawer } from './components/ui/PackageDetailDrawer'
 import { VEHICLE_PRESETS } from './data/mockData'
-import { CustodyAlertsPage } from './pages/CustodyAlertsPage'
-import { LoadStudioPage } from './pages/LoadStudioPage'
+import { useContainerNetwork } from './hooks/useContainerNetwork'
 import { OverviewPage } from './pages/OverviewPage'
-import { QrVerificationPage } from './pages/QrVerificationPage'
-import { ReportsLabelsPage } from './pages/ReportsLabelsPage'
+
+const LazyNetworkOverviewPage = React.lazy(() =>
+  import('./pages/NetworkOverviewPage').then((m) => ({
+    default: m.NetworkOverviewPage,
+  })),
+)
+const LazyLoadStudioPage = React.lazy(() =>
+  import('./pages/LoadStudioPage').then((m) => ({
+    default: m.LoadStudioPage,
+  })),
+)
+const LazyCrossDockingPage = React.lazy(() =>
+  import('./pages/CrossDockingPage').then((m) => ({
+    default: m.CrossDockingPage,
+  })),
+)
+const LazyQrVerificationPage = React.lazy(() =>
+  import('./pages/QrVerificationPage').then((m) => ({
+    default: m.QrVerificationPage,
+  })),
+)
+const LazyCustodyAlertsPage = React.lazy(() =>
+  import('./pages/CustodyAlertsPage').then((m) => ({
+    default: m.CustodyAlertsPage,
+  })),
+)
+const LazyReportsLabelsPage = React.lazy(() =>
+  import('./pages/ReportsLabelsPage').then((m) => ({
+    default: m.ReportsLabelsPage,
+  })),
+)
+
+const ViewSkeleton: React.FC<{ label?: string }> = ({ label = 'Loading workspace module...' }) => (
+  <div className="space-y-4 p-5 lg:p-6">
+    <div className="h-10 w-64 animate-pulse rounded-md bg-[#E2E8F0]" />
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="h-64 animate-pulse rounded-lg border border-[#E2E8F0] bg-white p-5" />
+      <div className="h-64 animate-pulse rounded-lg border border-[#E2E8F0] bg-[#F1F5F9] p-5" />
+    </div>
+    <div className="font-mono text-xs text-[#64748B]">{label}</div>
+  </div>
+)
 import {
   API_BASE_URL,
   ApiError,
@@ -54,14 +94,52 @@ import type {
 } from './types/cargo'
 import { computeLoadPlan } from './utils/loadPlanner'
 
+const SWR_CACHE_KEY = 'icn_swr_cache_v1'
+
+interface SwrCachedSession {
+  token: string
+  authUser: AuthUser
+  shipments: ShipmentSummary[]
+  activeShipmentId: string
+  packagesByShipment: Record<string, CargoPackage[]>
+  scanEvents: ScanEvent[]
+  discrepancies: DiscrepancyAlert[]
+  stopSummary: ApiCustodyStopSummary[]
+}
+
+function readSwrCache(expectedToken: string | null): SwrCachedSession | null {
+  if (!expectedToken) return null
+  try {
+    const raw = window.localStorage.getItem(SWR_CACHE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as SwrCachedSession
+    if (!parsed || parsed.token !== expectedToken || !parsed.authUser?.uid) {
+      return null
+    }
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function writeSwrCache(payload: SwrCachedSession): void {
+  try {
+    window.localStorage.setItem(SWR_CACHE_KEY, JSON.stringify(payload))
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 function clearClientShipmentCaches(): void {
   try {
+    window.localStorage.removeItem(SWR_CACHE_KEY)
     for (const store of [window.localStorage, window.sessionStorage]) {
       const keysToRemove: string[] = []
       for (let i = 0; i < store.length; i++) {
         const key = store.key(i)
         if (
           key &&
+          key !== 'indcargonex_network_state_v1' &&
           /^(indcargonex|activeShipment|shipment|cargo_)/i.test(key)
         ) {
           keysToRemove.push(key)
@@ -75,23 +153,38 @@ function clearClientShipmentCaches(): void {
 }
 
 export function App() {
+  const initialToken = useMemo(() => getAuthToken(), [])
+  const initialCache = useMemo(() => readSwrCache(initialToken), [initialToken])
+
   const [activeScreen, setActiveScreen] = useState<NavScreen>('overview')
-  const [shipments, setShipments] = useState<ShipmentSummary[]>([])
-  const [activeShipmentId, setActiveShipmentId] = useState<string>('')
+  const [shipments, setShipments] = useState<ShipmentSummary[]>(
+    () => initialCache?.shipments || [],
+  )
+  const [activeShipmentId, setActiveShipmentId] = useState<string>(
+    () => initialCache?.activeShipmentId || '',
+  )
 
   const [packagesByShipment, setPackagesByShipment] = useState<
     Record<string, CargoPackage[]>
-  >({})
+  >(() => initialCache?.packagesByShipment || {})
 
-  const [scanEvents, setScanEvents] = useState<ScanEvent[]>([])
-  const [discrepancies, setDiscrepancies] = useState<DiscrepancyAlert[]>([])
-  const [stopSummary, setStopSummary] = useState<ApiCustodyStopSummary[]>([])
+  const [scanEvents, setScanEvents] = useState<ScanEvent[]>(
+    () => initialCache?.scanEvents || [],
+  )
+  const [discrepancies, setDiscrepancies] = useState<DiscrepancyAlert[]>(
+    () => initialCache?.discrepancies || [],
+  )
+  const [stopSummary, setStopSummary] = useState<ApiCustodyStopSummary[]>(
+    () => initialCache?.stopSummary || [],
+  )
   const [draftRows, setDraftRows] = useState<CargoDraftRow[]>([])
 
   const [selectedDrawerPkgId, setSelectedDrawerPkgId] = useState<string | null>(null)
   const [focusedPlannerPkgId, setFocusedPlannerPkgId] = useState<string | null>(null)
-  const [authUser, setAuthUser] = useState<AuthUser | null>(null)
-  const [authChecked, setAuthChecked] = useState(false)
+  const [authUser, setAuthUser] = useState<AuthUser | null>(
+    () => initialCache?.authUser || null,
+  )
+  const [authChecked, setAuthChecked] = useState<boolean>(() => Boolean(initialCache))
   const [sessionRestoreError, setSessionRestoreError] = useState<string | null>(null)
   const [authModalOpen, setAuthModalOpen] = useState(false)
   const [newShipmentOpen, setNewShipmentOpen] = useState(false)
@@ -101,7 +194,16 @@ export function App() {
     geminiConfigured: false,
     checked: false,
   })
-  const [isInitialLoading, setIsInitialLoading] = useState(true)
+  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(() => !initialCache)
+  const [isBackgroundSyncing, setIsBackgroundSyncing] = useState<boolean>(false)
+  const didStartInitialSyncRef = useRef(false)
+  const authUserRef = useRef<AuthUser | null>(initialCache?.authUser || null)
+
+  useEffect(() => {
+    authUserRef.current = authUser
+  }, [authUser])
+
+  const network = useContainerNetwork()
   const [toast, setToast] = useState<{
     id: number
     message: string
@@ -118,43 +220,82 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [toast])
 
-  const syncShipmentFromBackend = useCallback(async (shipmentId?: string) => {
-    const listRes = await fetchShipments()
-    const mappedList = listRes.map(mapApiShipmentSummary)
+  const syncShipmentFromBackend = useCallback(
+    async (shipmentId?: string, userForCache?: AuthUser | null) => {
+      const listRes = await fetchShipments()
+      const mappedList = listRes.map(mapApiShipmentSummary)
 
-    const targetId =
-      shipmentId && mappedList.some((s) => s.id === shipmentId)
-        ? shipmentId
-        : mappedList[0]?.id || ''
+      const targetId =
+        shipmentId && mappedList.some((s) => s.id === shipmentId)
+          ? shipmentId
+          : mappedList[0]?.id || ''
 
-    if (!targetId) {
+      if (!targetId) {
+        setShipments(mappedList)
+        setActiveShipmentId('')
+        setPackagesByShipment({})
+        setScanEvents([])
+        setDiscrepancies([])
+        setStopSummary([])
+        const tok = getAuthToken()
+        const usr = userForCache || authUserRef.current
+        if (tok && usr) {
+          writeSwrCache({
+            token: tok,
+            authUser: usr,
+            shipments: mappedList,
+            activeShipmentId: '',
+            packagesByShipment: {},
+            scanEvents: [],
+            discrepancies: [],
+            stopSummary: [],
+          })
+        }
+        return
+      }
+
+      const [detail, custody] = await Promise.all([
+        fetchShipmentDetail(targetId),
+        fetchCustodyApi(targetId),
+      ])
+      const mappedPkgs = detail.packages.map(mapApiPackageToCargo)
+      const mappedEvents = detail.scan_events.map(mapApiScanEvent)
+      const mappedDiscs = custody.discrepancies.map(mapApiDiscrepancy)
+
       setShipments(mappedList)
-      setActiveShipmentId('')
-      setPackagesByShipment({})
-      setScanEvents([])
-      setDiscrepancies([])
-      setStopSummary([])
-      return
-    }
-
-    const [detail, custody] = await Promise.all([
-      fetchShipmentDetail(targetId),
-      fetchCustodyApi(targetId),
-    ])
-    setShipments(mappedList)
-    setActiveShipmentId(targetId)
-    setPackagesByShipment((prev) => ({
-      ...prev,
-      [detail.id]: detail.packages.map(mapApiPackageToCargo),
-    }))
-    setScanEvents(detail.scan_events.map(mapApiScanEvent))
-    setDiscrepancies(custody.discrepancies.map(mapApiDiscrepancy))
-    setStopSummary(custody.stop_summary)
-  }, [])
+      setActiveShipmentId(targetId)
+      setPackagesByShipment((prev) => {
+        const nextMap = { ...prev, [detail.id]: mappedPkgs }
+        const tok = getAuthToken()
+        const usr = userForCache || authUserRef.current
+        if (tok && usr) {
+          writeSwrCache({
+            token: tok,
+            authUser: usr,
+            shipments: mappedList,
+            activeShipmentId: targetId,
+            packagesByShipment: nextMap,
+            scanEvents: mappedEvents,
+            discrepancies: mappedDiscs,
+            stopSummary: custody.stop_summary,
+          })
+        }
+        return nextMap
+      })
+      setScanEvents(mappedEvents)
+      setDiscrepancies(mappedDiscs)
+      setStopSummary(custody.stop_summary)
+    },
+    [],
+  )
 
   const restoreSessionAndSync = useCallback(async () => {
     setSessionRestoreError(null)
     const savedToken = getAuthToken()
+    const hasCachedSession = Boolean(readSwrCache(savedToken))
+    if (hasCachedSession) {
+      setIsBackgroundSyncing(true)
+    }
     try {
       const health = await checkBackendHealth()
       setBackendHealth({
@@ -167,12 +308,13 @@ export function App() {
         try {
           const me = await fetchCurrentUserApi()
           setAuthUser(me)
-          await syncShipmentFromBackend()
+          await syncShipmentFromBackend(undefined, me)
         } catch (err) {
           if (err instanceof ApiError && err.status === 401) {
+            clearClientShipmentCaches()
             setAuthToken(null)
             setAuthUser(null)
-          } else {
+          } else if (!hasCachedSession) {
             setSessionRestoreError(
               err instanceof Error
                 ? err.message
@@ -187,7 +329,7 @@ export function App() {
         geminiConfigured: false,
         checked: true,
       })
-      if (savedToken) {
+      if (savedToken && !hasCachedSession) {
         setSessionRestoreError(
           err instanceof Error
             ? err.message
@@ -197,10 +339,13 @@ export function App() {
     } finally {
       setAuthChecked(true)
       setIsInitialLoading(false)
+      setIsBackgroundSyncing(false)
     }
   }, [syncShipmentFromBackend])
 
   useEffect(() => {
+    if (didStartInitialSyncRef.current) return
+    didStartInitialSyncRef.current = true
     void restoreSessionAndSync()
   }, [restoreSessionAndSync])
 
@@ -782,6 +927,21 @@ export function App() {
           totalPackages={packages.length}
           backendHealth={backendHealth}
           isInitialLoading={isInitialLoading}
+          isBackgroundSyncing={isBackgroundSyncing}
+        />
+
+        <ContainerSwitcherBar
+          containers={network.containers}
+          activeContainerId={network.activeContainerId}
+          activeRole={network.activeRole}
+          onSelectContainer={network.setActiveContainerId}
+          onChangeRole={network.setActiveRole}
+          onAddContainer={network.addContainer}
+          onRunDemoScenario={() => {
+            network.runDemoScenario()
+            showToast('Loaded 3 Sea-First intermodal demo containers')
+          }}
+          onNavigateToNetwork={() => setActiveScreen('network-overview')}
         />
 
         <main className="flex-1 overflow-y-auto">
@@ -789,6 +949,7 @@ export function App() {
             key={activeScreen}
             fallbackTitle="This view encountered an unexpected error"
           >
+          <Suspense fallback={<ViewSkeleton />}>
           {activeScreen === 'overview' && (
             <OverviewPage
               hasShipment={hasShipment}
@@ -809,8 +970,32 @@ export function App() {
             />
           )}
 
+          {activeScreen === 'network-overview' && (
+            <LazyNetworkOverviewPage
+              containers={network.containers}
+              activeContainer={network.activeContainer}
+              gpsError={network.gpsError}
+              externalProviders={network.externalProviders}
+              onSelectContainer={network.setActiveContainerId}
+              onAddContainer={network.addContainer}
+              onSwitchToLandLeg={network.switchToLandLeg}
+              onAddStop={network.addStopToContainer}
+              onSetActiveLeg={network.setActiveLeg}
+              onToggleLiveBroadcast={network.toggleLiveBroadcast}
+              onSetBroadcastMode={network.setBroadcastMode}
+              onUpdateManualLocation={network.updateContainerLocation}
+              onFlagIssue={network.flagContainerIssue}
+              onVerifyNetworkQr={network.verifyNetworkQr}
+              onRunDemoScenario={() => {
+                network.runDemoScenario()
+                showToast('Loaded 3 Sea-First intermodal demo containers')
+              }}
+              onOpenCrossDock={() => setActiveScreen('cross-docking')}
+            />
+          )}
+
           {activeScreen === 'load-studio' && (
-            <LoadStudioPage
+            <LazyLoadStudioPage
               key={activeShipment?.id || 'empty'}
               hasShipment={hasShipment}
               shipmentId={activeShipment?.id || ''}
@@ -839,9 +1024,22 @@ export function App() {
             />
           )}
 
+          {activeScreen === 'cross-docking' && (
+            <LazyCrossDockingPage
+              containers={network.containers}
+              activeRole={network.activeRole}
+              onTransferBox={network.transferBoxBetweenContainers}
+              onToggleSeal={network.toggleContainerSeal}
+              onRunDemoScenario={() => {
+                network.runDemoScenario()
+                showToast('Loaded 3 Sea-First intermodal demo containers')
+              }}
+            />
+          )}
+
           {activeScreen === 'qr-verification' && (
             <ErrorBoundary fallbackTitle="QR Verification Console encountered an error">
-              <QrVerificationPage
+              <LazyQrVerificationPage
                 hasShipment={hasShipment}
                 packages={packages}
                 scanEvents={scanEvents}
@@ -856,7 +1054,7 @@ export function App() {
           )}
 
           {activeScreen === 'custody-alerts' && (
-            <CustodyAlertsPage
+            <LazyCustodyAlertsPage
               hasShipment={hasShipment}
               packages={packages}
               scanEvents={scanEvents}
@@ -871,7 +1069,7 @@ export function App() {
           )}
 
           {activeScreen === 'reports-labels' && (
-            <ReportsLabelsPage
+            <LazyReportsLabelsPage
               hasShipment={hasShipment}
               shipment={reportShipment}
               packages={packages}
@@ -883,6 +1081,7 @@ export function App() {
               onNavigate={setActiveScreen}
             />
           )}
+          </Suspense>
           </ErrorBoundary>
         </main>
       </div>

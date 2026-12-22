@@ -1,6 +1,8 @@
 export type NavScreen =
   | 'overview'
+  | 'network-overview'
   | 'load-studio'
+  | 'cross-docking'
   | 'qr-verification'
   | 'custody-alerts'
   | 'reports-labels'

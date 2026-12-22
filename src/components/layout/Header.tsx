@@ -15,11 +15,14 @@ interface HeaderProps {
   totalPackages: number
   backendHealth: BackendHealth
   isInitialLoading?: boolean
+  isBackgroundSyncing?: boolean
 }
 
 const SCREEN_TITLES: Record<NavScreen, string> = {
   overview: 'Overview Dashboard',
+  'network-overview': 'Intermodal Sea Network',
   'load-studio': 'Load Studio',
+  'cross-docking': 'Cross-Dock & Seal',
   'qr-verification': 'QR Verification Console',
   'custody-alerts': 'Custody & Alerts',
   'reports-labels': 'Reports & QR Labels',
@@ -37,6 +40,7 @@ export const Header: React.FC<HeaderProps> = ({
   totalPackages,
   backendHealth,
   isInitialLoading = false,
+  isBackgroundSyncing = false,
 }) => {
   const [copiedUid, setCopiedUid] = useState(false)
 
@@ -165,11 +169,13 @@ export const Header: React.FC<HeaderProps> = ({
             aria-hidden="true"
           />
           <span className="text-xs font-medium text-[#475569]">
-            {backendHealth.connected
-              ? backendHealth.geminiConfigured
-                ? 'Turso Connected · Gemini Ready'
-                : 'Turso Connected'
-              : 'API Disconnected'}
+            {isBackgroundSyncing
+              ? 'Syncing Live API...'
+              : backendHealth.connected
+                ? backendHealth.geminiConfigured
+                  ? 'Turso Connected · Gemini Ready'
+                  : 'Turso Connected'
+                : 'Cached / Offline Fallback'}
           </span>
         </div>
 

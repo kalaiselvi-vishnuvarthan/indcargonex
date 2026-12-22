@@ -8,6 +8,32 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), tailwindcss()],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined
+            if (
+              id.includes('three') ||
+              id.includes('@react-three') ||
+              id.includes('three-stdlib')
+            ) {
+              return 'vendor-three'
+            }
+            if (id.includes('html5-qrcode')) {
+              return 'vendor-qr'
+            }
+            if (id.includes('lucide-react')) {
+              return 'vendor-icons'
+            }
+            if (id.includes('react-dom') || id.includes(`${'/'}react${'/'}`) || id.includes('\\react\\')) {
+              return 'vendor-react'
+            }
+            return undefined
+          },
+        },
+      },
+    },
     server: {
       host: true,
       port: 5173,

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { Suspense, useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
@@ -17,10 +17,13 @@ import {
   Unlock,
   Upload,
 } from 'lucide-react'
-import {
-  Container3DViewer,
-  type ViewerPlacedBox,
-} from '../components/Container3DViewer'
+import type { ViewerPlacedBox } from '../components/Container3DViewer'
+
+const LazyContainer3DViewer = React.lazy(() =>
+  import('../components/Container3DViewer').then((m) => ({
+    default: m.Container3DViewer,
+  })),
+)
 import { buildDynamicStopZones, getStopColorHex, VEHICLE_PRESETS } from '../data/mockData'
 import {
   API_BASE_URL,
@@ -2487,18 +2490,29 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
           )}
         </div>
 
-        {/* Interactive React Three Fiber 3D Viewer */}
-        <Container3DViewer
-          vehicle={activeVehicle}
-          placedBoxes={viewerBoxes}
-          cg={cg}
-          totalStops={dynamicStops.length}
-          focusedPkgId={focusedPkgId}
-          onSelectBox={(b) => {
-            const match = packages.find((p) => p.id === b.id)
-            if (match) onSelectPackage(match)
-          }}
-        />
+        {/* Lazy-Loaded Interactive React Three Fiber 3D Viewer */}
+        <Suspense
+          fallback={
+            <div className="flex flex-1 flex-col items-center justify-center bg-[#F1F5F9] p-6 text-center">
+              <div className="h-8 w-8 animate-pulse rounded-md bg-[#CBD5E1]" />
+              <div className="mt-2.5 text-xs font-medium text-[#475569]">
+                Initializing 3D Container Engine...
+              </div>
+            </div>
+          }
+        >
+          <LazyContainer3DViewer
+            vehicle={activeVehicle}
+            placedBoxes={viewerBoxes}
+            cg={cg}
+            totalStops={dynamicStops.length}
+            focusedPkgId={focusedPkgId}
+            onSelectBox={(b) => {
+              const match = packages.find((p) => p.id === b.id)
+              if (match) onSelectPackage(match)
+            }}
+          />
+        </Suspense>
 
         {/* Collapsible Unplaced Alert Card */}
         {unplacedList.length > 0 && (

@@ -108,7 +108,8 @@ dialog::backdrop {
     border: 1px solid #0F172A !important;
   }
 
-  .print-report-sheet {
+  .print-report-sheet,
+  .print-handover-sheet {
     display: block !important;
     border: none !important;
     padding: 0 !important;

@@ -1,11 +1,13 @@
 import React from 'react'
 import {
+  ArrowLeftRight,
   Box,
   FileText,
   KeyRound,
   LayoutDashboard,
   QrCode,
   ShieldAlert,
+  Ship,
   X,
 } from 'lucide-react'
 import type { AuthUser, NavScreen } from '../../types/cargo'
@@ -29,7 +31,9 @@ interface NavItemConfig {
 
 const NAV_ITEMS: NavItemConfig[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'network-overview', label: 'Intermodal Network', icon: Ship },
   { id: 'load-studio', label: 'Load Studio', icon: Box },
+  { id: 'cross-docking', label: 'Cross-Dock & Seal', icon: ArrowLeftRight },
   { id: 'qr-verification', label: 'QR Verification', icon: QrCode },
   { id: 'custody-alerts', label: 'Custody & Alerts', icon: ShieldAlert },
   { id: 'reports-labels', label: 'Reports & Labels', icon: FileText },

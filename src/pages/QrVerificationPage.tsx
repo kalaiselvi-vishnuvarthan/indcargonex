@@ -13,6 +13,7 @@ import {
   ShieldAlert,
 } from 'lucide-react'
 import { StatusBadge, StopBadge } from '../components/ui/Badges'
+import { playQrBeep } from '../utils/audioFeedback'
 import type {
   AuthUser,
   BackendHealth,
@@ -114,8 +115,10 @@ export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
     setIsVerifying(true)
     try {
       const res = await onVerifyToken(checkpoint, token)
+      const tone = res?.tone ?? 'red'
+      playQrBeep(tone === 'emerald' ? 'valid' : tone === 'amber' ? 'warning' : 'invalid')
       setRecentBanner({
-        tone: res?.tone ?? 'red',
+        tone,
         headline: res?.headline ?? 'Scan Processed',
         detail: res?.detail ?? '',
       })
@@ -126,6 +129,7 @@ export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
         setManualToken('')
       }
     } catch (err) {
+      playQrBeep('invalid')
       setRecentBanner({
         tone: 'red',
         headline: 'Verification Error',
