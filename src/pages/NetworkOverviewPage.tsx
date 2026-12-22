@@ -7,10 +7,11 @@ import {
   Lock,
   MapPin,
   Navigation,
-  Play,
+  PackagePlus,
   Plus,
   QrCode,
   Radio,
+  RefreshCw,
   Ship,
   TrainFront,
   Truck,
@@ -37,6 +38,8 @@ const LazyContainer3DViewer = React.lazy(() =>
 interface NetworkOverviewPageProps {
   containers: ContainerNode[]
   activeContainer: ContainerNode | null
+  hasActiveShipment: boolean
+  activeShipmentId?: string
   gpsError: string | null
   externalProviders: ExternalTelemetryProvider[]
   onSelectContainer: (id: string) => void
@@ -46,6 +49,20 @@ interface NetworkOverviewPageProps {
     origin: string
     destination: string
   }) => void
+  onAddItemToContainer: (
+    containerId: string,
+    input: {
+      description: string
+      lengthCm: number
+      widthCm: number
+      heightCm: number
+      weightKg: number
+      stopNumber: number
+      fragile: boolean
+      keepUpright: boolean
+      stackable: boolean
+    },
+  ) => void
   onSwitchToLandLeg: (
     containerId: string,
     mode: 'land_truck' | 'land_rail',
@@ -64,17 +81,20 @@ interface NetworkOverviewPageProps {
     containerId: string,
     tokenOrId: string,
   ) => { ok: boolean; tone: 'valid' | 'warning' | 'invalid'; message: string }
-  onRunDemoScenario: () => void
+  onSyncActiveShipment: () => void
   onOpenCrossDock: () => void
 }
 
 export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
   containers,
   activeContainer,
+  hasActiveShipment,
+  activeShipmentId,
   gpsError,
   externalProviders,
   onSelectContainer,
   onAddContainer,
+  onAddItemToContainer,
   onSwitchToLandLeg,
   onAddStop,
   onSetActiveLeg,
@@ -83,7 +103,7 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
   onUpdateManualLocation,
   onFlagIssue,
   onVerifyNetworkQr,
-  onRunDemoScenario,
+  onSyncActiveShipment,
   onOpenCrossDock,
 }) => {
   const [newStopCity, setNewStopCity] = useState('')
@@ -97,6 +117,13 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
     tone: 'valid' | 'warning' | 'invalid'
     message: string
   } | null>(null)
+  const [boxDesc, setBoxDesc] = useState('')
+  const [boxL, setBoxL] = useState('100')
+  const [boxW, setBoxW] = useState('80')
+  const [boxH, setBoxH] = useState('80')
+  const [boxWt, setBoxWt] = useState('250')
+  const [boxStop, setBoxStop] = useState('1')
+  const [boxFragile, setBoxFragile] = useState(false)
 
   const activeSpec = activeContainer
     ? CONTAINER_TYPE_SPECS[activeContainer.containerType]
@@ -150,19 +177,21 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
             Provision Direct Port-to-Port Sea containers by default, optionally append Truck/Rail land legs and stops, and stream telemetry only when Live Broadcast is turned ON.
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-            <button
-              type="button"
-              onClick={onRunDemoScenario}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E293B]"
-            >
-              <Play className="h-3.5 w-3.5" strokeWidth={2} />
-              Run Demo Scenario (3 Containers)
-            </button>
+            {hasActiveShipment && (
+              <button
+                type="button"
+                onClick={onSyncActiveShipment}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E293B]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
+                Sync Active Shipment ({activeShipmentId})
+              </button>
+            )}
             <button
               type="button"
               onClick={() =>
                 onAddContainer({
-                  name: 'Direct Sea Express 40ft',
+                  name: 'Direct Sea Container',
                   containerType: '40ft_HC',
                   origin: 'Chennai / Ennore Port',
                   destination: 'Rotterdam Port',
@@ -635,6 +664,102 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
               )}
             </Suspense>
           </section>
+
+          {/* Add Real Cargo Item Directly to Active Container */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!boxDesc.trim()) return
+              onAddItemToContainer(activeContainer.id, {
+                description: boxDesc.trim(),
+                lengthCm: Number(boxL) || 100,
+                widthCm: Number(boxW) || 80,
+                heightCm: Number(boxH) || 80,
+                weightKg: Number(boxWt) || 100,
+                stopNumber: Math.max(1, Number(boxStop) || 1),
+                fragile: boxFragile,
+                keepUpright: true,
+                stackable: !boxFragile,
+              })
+              setBoxDesc('')
+            }}
+            className="space-y-2 rounded-lg border border-[#E2E8F0] bg-white p-4"
+          >
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0F172A]">
+              <PackagePlus className="h-4 w-4 text-[#0E7490]" strokeWidth={1.75} />
+              Add Cargo Box to {activeContainer.id}
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-6">
+              <input
+                type="text"
+                required
+                placeholder="Cargo description..."
+                value={boxDesc}
+                onChange={(e) => setBoxDesc(e.target.value)}
+                className="col-span-2 h-8 rounded border border-[#CBD5E1] px-2 text-xs sm:col-span-3"
+              />
+              <input
+                type="number"
+                min={1}
+                placeholder="L cm"
+                title="Length (cm)"
+                value={boxL}
+                onChange={(e) => setBoxL(e.target.value)}
+                className="h-8 rounded border border-[#CBD5E1] px-2 font-mono text-xs"
+              />
+              <input
+                type="number"
+                min={1}
+                placeholder="W cm"
+                title="Width (cm)"
+                value={boxW}
+                onChange={(e) => setBoxW(e.target.value)}
+                className="h-8 rounded border border-[#CBD5E1] px-2 font-mono text-xs"
+              />
+              <input
+                type="number"
+                min={1}
+                placeholder="H cm"
+                title="Height (cm)"
+                value={boxH}
+                onChange={(e) => setBoxH(e.target.value)}
+                className="h-8 rounded border border-[#CBD5E1] px-2 font-mono text-xs"
+              />
+              <input
+                type="number"
+                min={0.5}
+                step="0.5"
+                placeholder="Kg"
+                title="Weight (kg)"
+                value={boxWt}
+                onChange={(e) => setBoxWt(e.target.value)}
+                className="h-8 rounded border border-[#CBD5E1] px-2 font-mono text-xs"
+              />
+              <input
+                type="number"
+                min={1}
+                placeholder="Stop #"
+                title="Stop Number"
+                value={boxStop}
+                onChange={(e) => setBoxStop(e.target.value)}
+                className="h-8 rounded border border-[#CBD5E1] px-2 font-mono text-xs"
+              />
+              <label className="flex items-center gap-1.5 text-xs text-[#475569]">
+                <input
+                  type="checkbox"
+                  checked={boxFragile}
+                  onChange={(e) => setBoxFragile(e.target.checked)}
+                />
+                Fragile
+              </label>
+              <button
+                type="submit"
+                className="col-span-2 h-8 rounded bg-[#0F172A] px-3 text-xs font-semibold text-white hover:bg-[#1E293B] sm:col-span-3"
+              >
+                + Add Box to Container
+              </button>
+            </div>
+          </form>
 
           {/* Network Container QR Check-In with Web Audio Beep + BroadcastChannel */}
           <section className="rounded-lg border border-[#E2E8F0] bg-white p-4">

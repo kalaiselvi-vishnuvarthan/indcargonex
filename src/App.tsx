@@ -934,12 +934,15 @@ export function App() {
           containers={network.containers}
           activeContainerId={network.activeContainerId}
           activeRole={network.activeRole}
+          hasActiveShipment={hasShipment}
+          activeShipmentId={activeShipment?.id}
           onSelectContainer={network.setActiveContainerId}
           onChangeRole={network.setActiveRole}
           onAddContainer={network.addContainer}
-          onRunDemoScenario={() => {
-            network.runDemoScenario()
-            showToast('Loaded 3 Sea-First intermodal demo containers')
+          onSyncActiveShipment={() => {
+            if (!activeShipment) return
+            const count = network.syncShipmentToNetwork(activeShipment, packages)
+            showToast(`Synced ${count} container(s) from ${activeShipment.id}`)
           }}
           onNavigateToNetwork={() => setActiveScreen('network-overview')}
         />
@@ -974,10 +977,13 @@ export function App() {
             <LazyNetworkOverviewPage
               containers={network.containers}
               activeContainer={network.activeContainer}
+              hasActiveShipment={hasShipment}
+              activeShipmentId={activeShipment?.id}
               gpsError={network.gpsError}
               externalProviders={network.externalProviders}
               onSelectContainer={network.setActiveContainerId}
               onAddContainer={network.addContainer}
+              onAddItemToContainer={network.addItemToContainer}
               onSwitchToLandLeg={network.switchToLandLeg}
               onAddStop={network.addStopToContainer}
               onSetActiveLeg={network.setActiveLeg}
@@ -986,9 +992,10 @@ export function App() {
               onUpdateManualLocation={network.updateContainerLocation}
               onFlagIssue={network.flagContainerIssue}
               onVerifyNetworkQr={network.verifyNetworkQr}
-              onRunDemoScenario={() => {
-                network.runDemoScenario()
-                showToast('Loaded 3 Sea-First intermodal demo containers')
+              onSyncActiveShipment={() => {
+                if (!activeShipment) return
+                const count = network.syncShipmentToNetwork(activeShipment, packages)
+                showToast(`Synced ${count} container(s) from ${activeShipment.id}`)
               }}
               onOpenCrossDock={() => setActiveScreen('cross-docking')}
             />
@@ -1028,12 +1035,16 @@ export function App() {
             <LazyCrossDockingPage
               containers={network.containers}
               activeRole={network.activeRole}
+              hasActiveShipment={hasShipment}
+              activeShipmentId={activeShipment?.id}
               onTransferBox={network.transferBoxBetweenContainers}
               onToggleSeal={network.toggleContainerSeal}
-              onRunDemoScenario={() => {
-                network.runDemoScenario()
-                showToast('Loaded 3 Sea-First intermodal demo containers')
+              onSyncActiveShipment={() => {
+                if (!activeShipment) return
+                const count = network.syncShipmentToNetwork(activeShipment, packages)
+                showToast(`Synced ${count} container(s) from ${activeShipment.id}`)
               }}
+              onOpenNetwork={() => setActiveScreen('network-overview')}
             />
           )}
 

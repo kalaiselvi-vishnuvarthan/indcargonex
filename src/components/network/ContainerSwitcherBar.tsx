@@ -2,10 +2,10 @@ import React, { useMemo, useState } from 'react'
 import {
   Anchor,
   Lock,
-  Play,
   Plus,
   QrCode,
   Radio,
+  RefreshCw,
   Shield,
   TrainFront,
   Truck,
@@ -25,6 +25,8 @@ interface ContainerSwitcherBarProps {
   containers: ContainerNode[]
   activeContainerId: string
   activeRole: NetworkRole
+  hasActiveShipment: boolean
+  activeShipmentId?: string
   onSelectContainer: (id: string) => void
   onChangeRole: (role: NetworkRole) => void
   onAddContainer: (input: {
@@ -33,7 +35,7 @@ interface ContainerSwitcherBarProps {
     origin: string
     destination: string
   }) => void
-  onRunDemoScenario: () => void
+  onSyncActiveShipment: () => void
   onNavigateToNetwork: () => void
 }
 
@@ -64,10 +66,12 @@ export const ContainerSwitcherBar: React.FC<ContainerSwitcherBarProps> = ({
   containers,
   activeContainerId,
   activeRole,
+  hasActiveShipment,
+  activeShipmentId,
   onSelectContainer,
   onChangeRole,
   onAddContainer,
-  onRunDemoScenario,
+  onSyncActiveShipment,
   onNavigateToNetwork,
 }) => {
   const [addOpen, setAddOpen] = useState(false)
@@ -201,17 +205,20 @@ export const ContainerSwitcherBar: React.FC<ContainerSwitcherBarProps> = ({
             Add Container
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onRunDemoScenario()
-              onNavigateToNetwork()
-            }}
-            className="inline-flex items-center gap-1 rounded-md border border-[#A5F3FC] bg-[#ECFEFF] px-2.5 py-1 text-[11px] font-semibold text-[#0E7490] hover:bg-[#CFFAFE]"
-          >
-            <Play className="h-3 w-3" strokeWidth={2} />
-            Run Demo Scenario
-          </button>
+          {hasActiveShipment && (
+            <button
+              type="button"
+              onClick={() => {
+                onSyncActiveShipment()
+                onNavigateToNetwork()
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-[#A5F3FC] bg-[#ECFEFF] px-2.5 py-1 text-[11px] font-semibold text-[#0E7490] hover:bg-[#CFFAFE]"
+              title={`Import ${activeShipmentId || 'active shipment'} containers and packages into fleet`}
+            >
+              <RefreshCw className="h-3 w-3" strokeWidth={2} />
+              Sync {activeShipmentId || 'Shipment'}
+            </button>
+          )}
         </div>
 
         {/* Right: Multi-Role Switcher */}

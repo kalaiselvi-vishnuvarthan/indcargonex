@@ -5,8 +5,9 @@ import {
   ArrowRight,
   CheckCircle2,
   Lock,
-  Play,
+  Plus,
   Printer,
+  RefreshCw,
   ShieldAlert,
   Unlock,
 } from 'lucide-react'
@@ -16,21 +17,27 @@ import type { ContainerNode, NetworkRole } from '../types/network'
 interface CrossDockingPageProps {
   containers: ContainerNode[]
   activeRole: NetworkRole
+  hasActiveShipment: boolean
+  activeShipmentId?: string
   onTransferBox: (
     fromId: string,
     toId: string,
     itemId: string,
   ) => { ok: boolean; error?: string }
   onToggleSeal: (containerId: string) => void
-  onRunDemoScenario: () => void
+  onSyncActiveShipment: () => void
+  onOpenNetwork: () => void
 }
 
 export const CrossDockingPage: React.FC<CrossDockingPageProps> = ({
   containers,
   activeRole,
+  hasActiveShipment,
+  activeShipmentId,
   onTransferBox,
   onToggleSeal,
-  onRunDemoScenario,
+  onSyncActiveShipment,
+  onOpenNetwork,
 }) => {
   const [sourceId, setSourceId] = useState<string>(containers[0]?.id || '')
   const [targetId, setTargetId] = useState<string>(
@@ -73,16 +80,28 @@ export const CrossDockingPage: React.FC<CrossDockingPageProps> = ({
             Cross-Docking Board &amp; Digital Seal Audit
           </h2>
           <p className="mt-1.5 text-xs text-[#64748B]">
-            Add at least two intermodal containers or run the 3-container demo scenario to transfer cargo boxes side-by-side and lock digital seals.
+            Add at least two intermodal containers or sync an active shipment to transfer cargo boxes side-by-side and lock digital seals.
           </p>
-          <button
-            type="button"
-            onClick={onRunDemoScenario}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E293B]"
-          >
-            <Play className="h-3.5 w-3.5" strokeWidth={2} />
-            Run Demo Scenario
-          </button>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+            {hasActiveShipment && (
+              <button
+                type="button"
+                onClick={onSyncActiveShipment}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E293B]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
+                Sync Active Shipment ({activeShipmentId})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenNetwork}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+              Go to Intermodal Network
+            </button>
+          </div>
         </div>
       </div>
     )

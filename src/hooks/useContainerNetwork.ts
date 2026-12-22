@@ -3,6 +3,7 @@ import {
   getExternalTelemetryProviders,
   subscribeTelemetryRegistry,
 } from '../services/telemetryRegistry'
+import type { CargoPackage, ShipmentSummary } from '../types/cargo'
 import {
   CONTAINER_TYPE_SPECS,
   type AuditEntry,
@@ -90,259 +91,11 @@ export function toPlannerPackages(node: ContainerNode) {
   }))
 }
 
-export function createDemoNetworkContainers(role: NetworkRole = 'Dispatcher'): ContainerNode[] {
-  const ts = nowIsoShort()
-  return [
-    {
-      id: 'CNT-SEA-40HC',
-      name: 'Maersk Horizon · Sea Express',
-      containerType: '40ft_HC',
-      status: 'in_transit',
-      origin: 'Chennai / Ennore Port',
-      destination: 'Rotterdam Port',
-      stops: [],
-      legs: buildDirectSeaLegs('Chennai / Ennore Port', 'Rotterdam Port', []),
-      activeLegIndex: 0,
-      liveBroadcast: false,
-      locationSourceMode: 'simulated',
-      isSealed: true,
-      sealId: 'ICN-SEAL-88421',
-      qrVerifiedIds: ['NET-101', 'NET-102', 'NET-103'],
-      flaggedIssues: [],
-      items: [
-        {
-          id: 'NET-101',
-          description: 'CNC Spindle Pallets',
-          stopNumber: 1,
-          lengthCm: 120,
-          widthCm: 100,
-          heightCm: 95,
-          weightKg: 820,
-          fragile: false,
-          keepUpright: true,
-          stackable: true,
-          senderId: 'SND-EN1',
-          senderName: 'Apex Precision Foundry',
-          receiverId: 'RCV-RTM',
-          qrToken: 'ICN|CNT-SEA-40HC|NET-101|S1',
-        },
-        {
-          id: 'NET-102',
-          description: 'Automotive Stator Crates',
-          stopNumber: 1,
-          lengthCm: 115,
-          widthCm: 95,
-          heightCm: 90,
-          weightKg: 640,
-          fragile: false,
-          keepUpright: true,
-          stackable: true,
-          senderId: 'SND-EN2',
-          senderName: 'Bharat Driveshaft Ltd',
-          receiverId: 'RCV-RTM',
-          qrToken: 'ICN|CNT-SEA-40HC|NET-102|S1',
-        },
-        {
-          id: 'NET-103',
-          description: 'Optical Sensor Modules',
-          stopNumber: 1,
-          lengthCm: 90,
-          widthCm: 75,
-          heightCm: 70,
-          weightKg: 210,
-          fragile: true,
-          keepUpright: true,
-          stackable: false,
-          senderId: 'SND-EN1',
-          senderName: 'Apex Precision Foundry',
-          receiverId: 'RCV-RTM',
-          qrToken: 'ICN|CNT-SEA-40HC|NET-103|S1',
-        },
-        {
-          id: 'NET-104',
-          description: 'Hydraulic Valve Assemblies',
-          stopNumber: 1,
-          lengthCm: 110,
-          widthCm: 90,
-          heightCm: 85,
-          weightKg: 540,
-          fragile: false,
-          keepUpright: true,
-          stackable: true,
-          senderId: 'SND-EN3',
-          senderName: 'Southern Hydraulics',
-          receiverId: 'RCV-RTM',
-          qrToken: 'ICN|CNT-SEA-40HC|NET-104|S1',
-        },
-      ],
-      auditLog: [
-        {
-          id: 'AUD-DEMO-1',
-          timestamp: ts,
-          role,
-          action: 'Demo Scenario Loaded (Direct Port-to-Port Sea)',
-          details: '40ft High-Cube assigned Ennore Port → Rotterdam Port (seal ICN-SEAL-88421).',
-        },
-      ],
-    },
-    {
-      id: 'CNT-INT-40F',
-      name: 'Intermodal Sea + Rail + Truck',
-      containerType: '40ft',
-      status: 'loading',
-      origin: 'Nhava Sheva (JNPT)',
-      destination: 'Bengaluru',
-      stops: ['Mundra Port', 'ICD Tughlakabad'],
-      legs: [
-        { id: 'LEG-1', mode: 'sea', from: 'Nhava Sheva (JNPT)', to: 'Mundra Port', label: 'Coastal Sea Feeder' },
-        { id: 'LEG-2', mode: 'land_rail', from: 'Mundra Port', to: 'ICD Tughlakabad', label: 'Dedicated Freight Rail' },
-        { id: 'LEG-3', mode: 'land_truck', from: 'ICD Tughlakabad', to: 'Bengaluru', label: 'Last-Mile Linehaul Truck' },
-      ],
-      activeLegIndex: 0,
-      liveBroadcast: false,
-      locationSourceMode: 'simulated',
-      isSealed: false,
-      qrVerifiedIds: ['NET-201', 'NET-202'],
-      flaggedIssues: [],
-      items: [
-        {
-          id: 'NET-201',
-          description: 'Mundra Port Solar Inverters',
-          stopNumber: 1,
-          lengthCm: 120,
-          widthCm: 100,
-          heightCm: 95,
-          weightKg: 490,
-          fragile: true,
-          keepUpright: true,
-          stackable: false,
-          senderId: 'SND-MUM',
-          senderName: 'SolarGrid India',
-          receiverId: 'RCV-MUN',
-          qrToken: 'ICN|CNT-INT-40F|NET-201|S1',
-        },
-        {
-          id: 'NET-202',
-          description: 'Delhi ICD Switchgear Racks',
-          stopNumber: 2,
-          lengthCm: 130,
-          widthCm: 100,
-          heightCm: 110,
-          weightKg: 760,
-          fragile: false,
-          keepUpright: true,
-          stackable: true,
-          senderId: 'SND-MUM',
-          senderName: 'SolarGrid India',
-          receiverId: 'RCV-DEL',
-          qrToken: 'ICN|CNT-INT-40F|NET-202|S2',
-        },
-        {
-          id: 'NET-203',
-          description: 'Bengaluru EV Battery Enclosures',
-          stopNumber: 3,
-          lengthCm: 140,
-          widthCm: 110,
-          heightCm: 105,
-          weightKg: 980,
-          fragile: false,
-          keepUpright: true,
-          stackable: true,
-          senderId: 'SND-PNE',
-          senderName: 'VoltCore Mobility',
-          receiverId: 'RCV-BLR',
-          qrToken: 'ICN|CNT-INT-40F|NET-203|S3',
-        },
-        {
-          id: 'NET-204',
-          description: 'Server Rack Chassis',
-          stopNumber: 3,
-          lengthCm: 120,
-          widthCm: 95,
-          heightCm: 100,
-          weightKg: 610,
-          fragile: true,
-          keepUpright: true,
-          stackable: false,
-          senderId: 'SND-PNE',
-          senderName: 'VoltCore Mobility',
-          receiverId: 'RCV-BLR',
-          qrToken: 'ICN|CNT-INT-40F|NET-204|S3',
-        },
-      ],
-      auditLog: [
-        {
-          id: 'AUD-DEMO-2',
-          timestamp: ts,
-          role,
-          action: 'Intermodal Multi-Stop Leg Plan Initialized',
-          details: 'Sea → Freight Rail → Linehaul Truck across 3 delivery stops.',
-        },
-      ],
-    },
-    {
-      id: 'CNT-FED-20F',
-      name: 'South Bay Feeder · Cross-Dock Ready',
-      containerType: '20ft',
-      status: 'planning',
-      origin: 'Kochi Port',
-      destination: 'Chennai / Ennore Port',
-      stops: ['Colombo Port'],
-      legs: [
-        { id: 'LEG-1', mode: 'sea', from: 'Kochi Port', to: 'Colombo Port', label: 'Feeder Sea Leg' },
-        { id: 'LEG-2', mode: 'land_truck', from: 'Colombo Port', to: 'Chennai / Ennore Port', label: 'Port Drayage Truck' },
-      ],
-      activeLegIndex: 0,
-      liveBroadcast: false,
-      locationSourceMode: 'simulated',
-      isSealed: false,
-      qrVerifiedIds: ['NET-301'],
-      flaggedIssues: [],
-      items: [
-        {
-          id: 'NET-301',
-          description: 'Processed Spice Drums',
-          stopNumber: 1,
-          lengthCm: 95,
-          widthCm: 95,
-          heightCm: 100,
-          weightKg: 420,
-          fragile: false,
-          keepUpright: true,
-          stackable: true,
-          senderId: 'SND-KOC',
-          senderName: 'Malabar Exports',
-          receiverId: 'RCV-CMB',
-          qrToken: 'ICN|CNT-FED-20F|NET-301|S1',
-        },
-        {
-          id: 'NET-302',
-          description: 'Medical Glass Vials',
-          stopNumber: 2,
-          lengthCm: 85,
-          widthCm: 75,
-          heightCm: 70,
-          weightKg: 195,
-          fragile: true,
-          keepUpright: true,
-          stackable: false,
-          senderId: 'SND-KOC',
-          senderName: 'Kaveri Pharma Glass',
-          receiverId: 'RCV-MAA',
-          qrToken: 'ICN|CNT-FED-20F|NET-302|S2',
-        },
-      ],
-      auditLog: [
-        {
-          id: 'AUD-DEMO-3',
-          timestamp: ts,
-          role,
-          action: 'Feeder Container Provisioned',
-          details: 'Ready for cross-dock box transfers at Colombo / Chennai hubs.',
-        },
-      ],
-    },
-  ]
+function isLegacyGeneratedNode(node: ContainerNode): boolean {
+  return Boolean(
+    Array.isArray(node.auditLog) &&
+      node.auditLog.some((entry) => typeof entry?.id === 'string' && entry.id.startsWith('AUD-DEMO-')),
+  )
 }
 
 function readInitialNetworkState(): PersistedNetworkState {
@@ -351,13 +104,14 @@ function readInitialNetworkState(): PersistedNetworkState {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PersistedNetworkState>
       if (Array.isArray(parsed.containers)) {
+        const cleanContainers = parsed.containers.filter((c) => !isLegacyGeneratedNode(c))
         const activeId =
           parsed.activeContainerId &&
-          parsed.containers.some((c) => c.id === parsed.activeContainerId)
+          cleanContainers.some((c) => c.id === parsed.activeContainerId)
             ? parsed.activeContainerId
-            : parsed.containers[0]?.id || ''
+            : cleanContainers[0]?.id || ''
         return {
-          containers: parsed.containers,
+          containers: cleanContainers,
           activeContainerId: activeId,
           activeRole: parsed.activeRole || 'Dispatcher',
         }
@@ -1020,15 +774,157 @@ export function useContainerNetwork() {
     [state.containers, updateNetworkState],
   )
 
-  const runDemoScenario = useCallback(() => {
-    const demo = createDemoNetworkContainers(state.activeRole)
-    updateNetworkState((prev) => ({
-      ...prev,
-      containers: demo,
-      activeContainerId: demo[0].id,
-    }))
-    return demo
-  }, [state.activeRole, updateNetworkState])
+  const addItemToContainer = useCallback(
+    (
+      containerId: string,
+      input: {
+        description: string
+        lengthCm: number
+        widthCm: number
+        heightCm: number
+        weightKg: number
+        stopNumber: number
+        fragile: boolean
+        keepUpright: boolean
+        stackable: boolean
+      },
+    ) => {
+      updateNetworkState((prev) => ({
+        ...prev,
+        containers: prev.containers.map((c) => {
+          if (c.id !== containerId) return c
+          const nextNum = c.items.length + 1
+          const itemId = `${c.id}-B${String(nextNum).padStart(2, '0')}`
+          const newItem: NetworkCargoItem = {
+            id: itemId,
+            description: input.description.trim() || `Cargo Unit ${nextNum}`,
+            stopNumber: Math.max(1, input.stopNumber || 1),
+            lengthCm: Math.max(1, input.lengthCm),
+            widthCm: Math.max(1, input.widthCm),
+            heightCm: Math.max(1, input.heightCm),
+            weightKg: Math.max(0.1, input.weightKg),
+            fragile: input.fragile,
+            keepUpright: input.keepUpright,
+            stackable: input.stackable,
+            senderId: 'LOCAL',
+            senderName: c.origin,
+            receiverId: c.destination,
+            qrToken: `ICN|${c.id}|${itemId}|S${Math.max(1, input.stopNumber || 1)}`,
+          }
+          return {
+            ...c,
+            items: [...c.items, newItem],
+            tamperWarning: c.isSealed
+              ? `Cargo added (${itemId}) while seal ${c.sealId || ''} was locked.`
+              : c.tamperWarning,
+            auditLog: [
+              makeAudit(
+                prev.activeRole,
+                `Added Cargo Box (${itemId})`,
+                `${newItem.description} · ${newItem.lengthCm}×${newItem.widthCm}×${newItem.heightCm} cm · ${newItem.weightKg} kg`,
+              ),
+              ...c.auditLog,
+            ],
+          }
+        }),
+      }))
+    },
+    [updateNetworkState],
+  )
+
+  const syncShipmentToNetwork = useCallback(
+    (shipment: ShipmentSummary, packages: CargoPackage[]): number => {
+      const grouped = new Map<number, CargoPackage[]>()
+      for (const pkg of packages) {
+        const idx = Math.max(1, pkg.containerIndex || 1)
+        const list = grouped.get(idx) || []
+        list.push(pkg)
+        grouped.set(idx, list)
+      }
+      const totalContainers = Math.max(1, shipment.containerCount || 1, grouped.size)
+      const originPort = shipment.origin.trim() || 'Origin Hub'
+      const orderedStops = (shipment.stopsConfig || [])
+        .slice()
+        .sort((a, b) => a.stopNumber - b.stopNumber)
+        .map((s) => s.city.trim())
+        .filter(Boolean)
+      const destPort =
+        orderedStops[orderedStops.length - 1] || shipment.stops[shipment.stops.length - 1] || 'Destination Port'
+      const intermediateStops =
+        orderedStops.length > 1 ? orderedStops.slice(0, -1) : []
+      const mappedSize: ContainerSizeType =
+        shipment.vehicleId === 'container-20ft' ? '20ft' : '40ft'
+
+      const syncedNodes: ContainerNode[] = Array.from(
+        { length: totalContainers },
+        (_, i) => {
+          const idx = i + 1
+          const boxGroup = grouped.get(idx) || []
+          const cid = `${shipment.id}-C${idx}`
+          const verifiedIds = boxGroup
+            .filter((p) => p.status !== 'expected' && p.status !== 'missing')
+            .map((p) => p.id)
+
+          return {
+            id: cid,
+            name: `${shipment.id} · Container ${idx}`,
+            containerType: mappedSize,
+            status: shipment.alignmentLocked ? 'sealed' : 'loading',
+            origin: originPort,
+            destination: destPort,
+            stops: intermediateStops,
+            legs: buildDirectSeaLegs(originPort, destPort, intermediateStops),
+            activeLegIndex: 0,
+            liveBroadcast: false,
+            locationSourceMode: 'simulated',
+            isSealed: shipment.alignmentLocked,
+            sealId: shipment.alignmentLocked ? `ICN-${shipment.id.slice(-4)}-C${idx}` : undefined,
+            qrVerifiedIds: verifiedIds,
+            flaggedIssues: boxGroup
+              .filter((p) => p.status === 'missing' || p.status === 'damaged')
+              .map((p) => `${p.id}: ${p.status}`),
+            items: boxGroup.map((p) => ({
+              id: p.id,
+              description: p.description,
+              stopNumber: p.stopNumber,
+              lengthCm: p.rotatedDims?.l ?? p.lengthCm,
+              widthCm: p.rotatedDims?.w ?? p.widthCm,
+              heightCm: p.rotatedDims?.h ?? p.heightCm,
+              weightKg: p.weightKg,
+              fragile: p.fragile,
+              keepUpright: p.keepUpright,
+              stackable: p.stackable,
+              senderId: p.senderId,
+              senderName: p.senderName,
+              receiverId: p.receiverId,
+              qrToken: p.qrToken || p.id,
+            })),
+            auditLog: [
+              makeAudit(
+                state.activeRole,
+                'Synced Live Shipment to Intermodal Fleet',
+                `${shipment.id} Container ${idx} (${boxGroup.length} real packages)`,
+              ),
+            ],
+          }
+        },
+      )
+
+      updateNetworkState((prev) => {
+        const nonMatching = prev.containers.filter(
+          (c) => !c.id.startsWith(`${shipment.id}-C`),
+        )
+        const merged = [...syncedNodes, ...nonMatching]
+        return {
+          ...prev,
+          containers: merged,
+          activeContainerId: syncedNodes[0]?.id || merged[0]?.id || '',
+        }
+      })
+      return syncedNodes.length
+    },
+    [state.activeRole, updateNetworkState],
+  )
 
   return {
     containers: state.containers,
@@ -1040,6 +936,7 @@ export function useContainerNetwork() {
     setActiveContainerId,
     setActiveRole,
     addContainer,
+    addItemToContainer,
     switchToLandLeg,
     addStopToContainer,
     setActiveLeg,
@@ -1050,6 +947,6 @@ export function useContainerNetwork() {
     transferBoxBetweenContainers,
     flagContainerIssue,
     verifyNetworkQr,
-    runDemoScenario,
+    syncShipmentToNetwork,
   }
 }
