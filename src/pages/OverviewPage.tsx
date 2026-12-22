@@ -29,8 +29,10 @@ import type {
 } from '../types/cargo'
 
 interface OverviewPageProps {
+  shipmentId?: string
   hasShipment: boolean
   isInitialLoading?: boolean
+  isLoadingShipment?: boolean
   packages: CargoPackage[]
   scanEvents: ScanEvent[]
   discrepancies: DiscrepancyAlert[]
@@ -50,8 +52,10 @@ type ManifestTab = 'all' | 'flagged' | number
 type SortKey = 'id' | 'description' | 'senderName' | 'stopNumber' | 'weightKg' | 'status'
 
 export const OverviewPage: React.FC<OverviewPageProps> = ({
+  shipmentId = '',
   hasShipment,
   isInitialLoading = false,
+  isLoadingShipment = false,
   packages,
   scanEvents,
   discrepancies,
@@ -262,10 +266,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${
                 placement.cgStatus === 'Balanced CG'
                   ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
-                  : 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]'
+                  : placement.cgStatus === 'Overweight'
+                    ? 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]'
+                    : 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]'
               }`}
             >
-              {placement.cgStatus}
+              {placement.cgStatus} ({placement.frontAxlePct.toFixed(0)}% F / {placement.rearAxlePct.toFixed(0)}% R)
             </span>
           </div>
           <div className="mt-2 flex items-baseline gap-1.5 font-mono tabular-nums">
@@ -356,6 +362,15 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           </button>
         </section>
         )
+      ) : isLoadingShipment && packages.length === 0 ? (
+        <section className="rounded-lg border border-[#E2E8F0] bg-white p-10 text-center">
+          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]">
+            <Loader2 className="h-5 w-5 animate-spin text-[#0F172A]" strokeWidth={1.75} />
+          </div>
+          <h2 className="mt-3 text-sm font-semibold text-[#0F172A]">
+            Loading {shipmentId} manifest &amp; 3D placement...
+          </h2>
+        </section>
       ) : (
       /* Main Grid: 8 cols left / 4 cols right */
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">

@@ -51,7 +51,11 @@ import type {
   VehicleId,
   VehiclePreset,
 } from '../types/cargo'
-import { computeLoadPlan } from '../utils/loadPlanner'
+import {
+  computeContainerBalance,
+  computeContainerBalanceFromCg,
+  computeLoadPlan,
+} from '../utils/loadPlanner'
 
 interface LoadStudioPageProps {
   hasShipment: boolean
@@ -615,6 +619,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
     cg,
     frontAxlePct,
     rearAxlePct,
+    cgStatusLabel,
     unplacedList,
     metricWarnings,
     finalizePlacement,
@@ -715,17 +720,26 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
         cgStatus:
           optimizeResult.metrics.warnings.length > 0 ? 'Rear Heavy' : 'Balanced CG',
       }
-      return {
-        viewerBoxes: vBoxes,
-        volumePct: activePlan.metrics.volume_utilization_pct,
-        totalWeightKg: activePlan.metrics.total_weight_kg,
-        cg: {
+      const bal = computeContainerBalanceFromCg(
+        {
           x: activePlan.metrics.cg_x,
           y: activePlan.metrics.cg_y,
           z: activePlan.metrics.cg_z,
         },
-        frontAxlePct: activePlan.metrics.front_axle_pct,
-        rearAxlePct: activePlan.metrics.rear_axle_pct,
+        activeVehicle.lengthCm,
+        activeVehicle.widthCm,
+        activeVehicle.maxPayloadKg,
+        activePlan.metrics.total_weight_kg,
+        vBoxes,
+      )
+      return {
+        viewerBoxes: vBoxes,
+        volumePct: activePlan.metrics.volume_utilization_pct,
+        totalWeightKg: activePlan.metrics.total_weight_kg,
+        cg: bal.cg,
+        frontAxlePct: bal.frontPct,
+        rearAxlePct: bal.rearPct,
+        cgStatusLabel: bal.cgStatus,
         unplacedList: optimizeResult.unplaced,
         metricWarnings: optimizeResult.metrics.warnings,
         finalizePlacement: finPlacement,
@@ -801,45 +815,23 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
       const placedVol = vBoxes.reduce((s, b) => s + b.rotW * b.rotH * b.rotL, 0)
       const lockedVolPct = vehicleVol > 0 ? (placedVol / vehicleVol) * 100 : 0
       const lockedWt = vBoxes.reduce((s, b) => s + b.weightKg, 0)
-      const lockedCg =
-        lockedWt > 0
-          ? {
-              x:
-                Math.round(
-                  (vBoxes.reduce((s, b) => s + b.weightKg * (b.posX + b.rotW / 2), 0) /
-                    lockedWt) *
-                    10,
-                ) / 10,
-              y:
-                Math.round(
-                  (vBoxes.reduce((s, b) => s + b.weightKg * (b.posY + b.rotH / 2), 0) /
-                    lockedWt) *
-                    10,
-                ) / 10,
-              z:
-                Math.round(
-                  (vBoxes.reduce((s, b) => s + b.weightKg * (b.posZ + b.rotL / 2), 0) /
-                    lockedWt) *
-                    10,
-                ) / 10,
-            }
-          : {
-              x: Math.round(activeVehicle.widthCm / 2),
-              y: Math.round(activeVehicle.heightCm / 3),
-              z: Math.round(activeVehicle.lengthCm / 2),
-            }
-      const rearPct =
-        activeVehicle.lengthCm > 0
-          ? Math.min(100, Math.max(0, (lockedCg.z / activeVehicle.lengthCm) * 100))
-          : 50
+      const lockedBal = computeContainerBalance(
+        vBoxes,
+        activeVehicle.lengthCm,
+        activeVehicle.widthCm,
+        activeVehicle.heightCm,
+        activeVehicle.maxPayloadKg,
+        lockedWt,
+      )
 
       return {
         viewerBoxes: vBoxes,
         volumePct: Math.round(lockedVolPct * 10) / 10,
         totalWeightKg: Math.round(lockedWt * 100) / 100,
-        cg: lockedCg,
-        frontAxlePct: Math.round((100 - rearPct) * 10) / 10,
-        rearAxlePct: Math.round(rearPct * 10) / 10,
+        cg: lockedBal.cg,
+        frontAxlePct: lockedBal.frontPct,
+        rearAxlePct: lockedBal.rearPct,
+        cgStatusLabel: lockedBal.cgStatus,
         unplacedList: persistedUnplaced,
         metricWarnings: [] as string[],
         finalizePlacement: fallbackPlan,
@@ -881,6 +873,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
       cg: fallbackPlan.centerOfGravity,
       frontAxlePct: fallbackPlan.frontAxlePct,
       rearAxlePct: fallbackPlan.rearAxlePct,
+      cgStatusLabel: fallbackPlan.cgStatus,
       unplacedList: fallbackPlan.unplaced.map((u) => ({
         id: u.pkg.id,
         description: u.pkg.description,
@@ -2419,7 +2412,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
               <div className="flex items-center justify-between text-[10px] font-medium text-[#64748B] tabular-nums">
                 <span>Front / Rear Axle</span>
                 <span className="font-mono font-semibold text-[#0F172A]">
-                  {frontAxlePct.toFixed(0)}% / {rearAxlePct.toFixed(0)}%
+                  {frontAxlePct.toFixed(0)}% / {rearAxlePct.toFixed(0)}% · {cgStatusLabel}
                 </span>
               </div>
               <div className="mt-1 flex h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
@@ -2502,6 +2495,7 @@ export const LoadStudioPage: React.FC<LoadStudioPageProps> = ({
           }
         >
           <LazyContainer3DViewer
+            key={`${shipmentId || 'empty'}-${activeContainerNumber}`}
             vehicle={activeVehicle}
             placedBoxes={viewerBoxes}
             cg={cg}

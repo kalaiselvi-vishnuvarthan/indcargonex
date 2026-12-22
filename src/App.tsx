@@ -92,7 +92,7 @@ import type {
   StopConfig,
   VehicleId,
 } from './types/cargo'
-import { computeLoadPlan } from './utils/loadPlanner'
+import { computeContainerBalance, computeLoadPlan } from './utils/loadPlanner'
 
 const SWR_CACHE_KEY = 'icn_swr_cache_v1'
 
@@ -102,9 +102,9 @@ interface SwrCachedSession {
   shipments: ShipmentSummary[]
   activeShipmentId: string
   packagesByShipment: Record<string, CargoPackage[]>
-  scanEvents: ScanEvent[]
-  discrepancies: DiscrepancyAlert[]
-  stopSummary: ApiCustodyStopSummary[]
+  scanEventsByShipment: Record<string, ScanEvent[]>
+  discrepanciesByShipment: Record<string, DiscrepancyAlert[]>
+  stopSummaryByShipment: Record<string, ApiCustodyStopSummary[]>
 }
 
 function readSwrCache(expectedToken: string | null): SwrCachedSession | null {
@@ -168,15 +168,15 @@ export function App() {
     Record<string, CargoPackage[]>
   >(() => initialCache?.packagesByShipment || {})
 
-  const [scanEvents, setScanEvents] = useState<ScanEvent[]>(
-    () => initialCache?.scanEvents || [],
-  )
-  const [discrepancies, setDiscrepancies] = useState<DiscrepancyAlert[]>(
-    () => initialCache?.discrepancies || [],
-  )
-  const [stopSummary, setStopSummary] = useState<ApiCustodyStopSummary[]>(
-    () => initialCache?.stopSummary || [],
-  )
+  const [scanEventsByShipment, setScanEventsByShipment] = useState<
+    Record<string, ScanEvent[]>
+  >(() => initialCache?.scanEventsByShipment || {})
+  const [discrepanciesByShipment, setDiscrepanciesByShipment] = useState<
+    Record<string, DiscrepancyAlert[]>
+  >(() => initialCache?.discrepanciesByShipment || {})
+  const [stopSummaryByShipment, setStopSummaryByShipment] = useState<
+    Record<string, ApiCustodyStopSummary[]>
+  >(() => initialCache?.stopSummaryByShipment || {})
   const [draftRows, setDraftRows] = useState<CargoDraftRow[]>([])
 
   const [selectedDrawerPkgId, setSelectedDrawerPkgId] = useState<string | null>(null)
@@ -197,6 +197,7 @@ export function App() {
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(() => !initialCache)
   const [isBackgroundSyncing, setIsBackgroundSyncing] = useState<boolean>(false)
   const didStartInitialSyncRef = useRef(false)
+  const syncSeqRef = useRef(0)
   const authUserRef = useRef<AuthUser | null>(initialCache?.authUser || null)
 
   useEffect(() => {
@@ -222,7 +223,10 @@ export function App() {
 
   const syncShipmentFromBackend = useCallback(
     async (shipmentId?: string, userForCache?: AuthUser | null) => {
+      const reqSeq = ++syncSeqRef.current
       const listRes = await fetchShipments()
+      if (reqSeq !== syncSeqRef.current) return
+
       const mappedList = listRes.map(mapApiShipmentSummary)
 
       const targetId =
@@ -234,9 +238,9 @@ export function App() {
         setShipments(mappedList)
         setActiveShipmentId('')
         setPackagesByShipment({})
-        setScanEvents([])
-        setDiscrepancies([])
-        setStopSummary([])
+        setScanEventsByShipment({})
+        setDiscrepanciesByShipment({})
+        setStopSummaryByShipment({})
         const tok = getAuthToken()
         const usr = userForCache || authUserRef.current
         if (tok && usr) {
@@ -246,9 +250,9 @@ export function App() {
             shipments: mappedList,
             activeShipmentId: '',
             packagesByShipment: {},
-            scanEvents: [],
-            discrepancies: [],
-            stopSummary: [],
+            scanEventsByShipment: {},
+            discrepanciesByShipment: {},
+            stopSummaryByShipment: {},
           })
         }
         return
@@ -258,33 +262,53 @@ export function App() {
         fetchShipmentDetail(targetId),
         fetchCustodyApi(targetId),
       ])
+      if (reqSeq !== syncSeqRef.current) return
+
       const mappedPkgs = detail.packages.map(mapApiPackageToCargo)
       const mappedEvents = detail.scan_events.map(mapApiScanEvent)
       const mappedDiscs = custody.discrepancies.map(mapApiDiscrepancy)
 
-      setShipments(mappedList)
+      const syncedList = mappedList.map((s) =>
+        s.id === detail.id
+          ? {
+              ...s,
+              packageCount: mappedPkgs.length,
+              routeLabel: s.routeLabel.replace(/\(\d+ pkgs\)$/, `(${mappedPkgs.length} pkgs)`),
+            }
+          : s,
+      )
+
+      const nextPkgsMap = { ...packagesByShipmentRef.current, [detail.id]: mappedPkgs }
+      const nextEvMap = { ...scanEventsRef.current, [detail.id]: mappedEvents }
+      const nextDiscMap = { ...discrepanciesRef.current, [detail.id]: mappedDiscs }
+      const nextStopMap = { ...stopSummaryRef.current, [detail.id]: custody.stop_summary }
+
+      packagesByShipmentRef.current = nextPkgsMap
+      scanEventsRef.current = nextEvMap
+      discrepanciesRef.current = nextDiscMap
+      stopSummaryRef.current = nextStopMap
+
+      setShipments(syncedList)
       setActiveShipmentId(targetId)
-      setPackagesByShipment((prev) => {
-        const nextMap = { ...prev, [detail.id]: mappedPkgs }
-        const tok = getAuthToken()
-        const usr = userForCache || authUserRef.current
-        if (tok && usr) {
-          writeSwrCache({
-            token: tok,
-            authUser: usr,
-            shipments: mappedList,
-            activeShipmentId: targetId,
-            packagesByShipment: nextMap,
-            scanEvents: mappedEvents,
-            discrepancies: mappedDiscs,
-            stopSummary: custody.stop_summary,
-          })
-        }
-        return nextMap
-      })
-      setScanEvents(mappedEvents)
-      setDiscrepancies(mappedDiscs)
-      setStopSummary(custody.stop_summary)
+      setPackagesByShipment(nextPkgsMap)
+      setScanEventsByShipment(nextEvMap)
+      setDiscrepanciesByShipment(nextDiscMap)
+      setStopSummaryByShipment(nextStopMap)
+
+      const tok = getAuthToken()
+      const usr = userForCache || authUserRef.current
+      if (tok && usr) {
+        writeSwrCache({
+          token: tok,
+          authUser: usr,
+          shipments: syncedList,
+          activeShipmentId: targetId,
+          packagesByShipment: nextPkgsMap,
+          scanEventsByShipment: nextEvMap,
+          discrepanciesByShipment: nextDiscMap,
+          stopSummaryByShipment: nextStopMap,
+        })
+      }
     },
     [],
   )
@@ -343,6 +367,19 @@ export function App() {
     }
   }, [syncShipmentFromBackend])
 
+  const packagesByShipmentRef = useRef<Record<string, CargoPackage[]>>(
+    initialCache?.packagesByShipment || {},
+  )
+  const scanEventsRef = useRef<Record<string, ScanEvent[]>>(
+    initialCache?.scanEventsByShipment || {},
+  )
+  const discrepanciesRef = useRef<Record<string, DiscrepancyAlert[]>>(
+    initialCache?.discrepanciesByShipment || {},
+  )
+  const stopSummaryRef = useRef<Record<string, ApiCustodyStopSummary[]>>(
+    initialCache?.stopSummaryByShipment || {},
+  )
+
   useEffect(() => {
     if (didStartInitialSyncRef.current) return
     didStartInitialSyncRef.current = true
@@ -371,9 +408,25 @@ export function App() {
     )
   }, [activeShipment])
 
+  const hasHydratedActivePackages = Boolean(
+    activeShipment && Object.prototype.hasOwnProperty.call(packagesByShipment, activeShipment.id),
+  )
+
   const packages = useMemo(
     () => (activeShipment ? packagesByShipment[activeShipment.id] ?? [] : []),
     [packagesByShipment, activeShipment],
+  )
+  const scanEvents = useMemo(
+    () => (activeShipment ? scanEventsByShipment[activeShipment.id] ?? [] : []),
+    [scanEventsByShipment, activeShipment],
+  )
+  const discrepancies = useMemo(
+    () => (activeShipment ? discrepanciesByShipment[activeShipment.id] ?? [] : []),
+    [discrepanciesByShipment, activeShipment],
+  )
+  const stopSummary = useMemo(
+    () => (activeShipment ? stopSummaryByShipment[activeShipment.id] ?? [] : []),
+    [stopSummaryByShipment, activeShipment],
   )
 
   const placement = useMemo(() => {
@@ -402,48 +455,29 @@ export function App() {
         0,
       )
       const totalWt = placed.reduce((s, b) => s + b.weightKg, 0)
-      const cg =
-        totalWt > 0
-          ? {
-              x:
-                Math.round(
-                  (placed.reduce(
-                    (s, b) => s + b.weightKg * (b.placedCoords.x + b.widthCm / 2),
-                    0,
-                  ) /
-                    totalWt) *
-                    10,
-                ) / 10,
-              y:
-                Math.round(
-                  (placed.reduce(
-                    (s, b) => s + b.weightKg * (b.placedCoords.y + b.heightCm / 2),
-                    0,
-                  ) /
-                    totalWt) *
-                    10,
-                ) / 10,
-              z:
-                Math.round(
-                  (placed.reduce(
-                    (s, b) => s + b.weightKg * (b.placedCoords.z + b.lengthCm / 2),
-                    0,
-                  ) /
-                    totalWt) *
-                    10,
-                ) / 10,
-            }
-          : {
-              x: Math.round(activeVehicle.widthCm / 2),
-              y: Math.round(activeVehicle.heightCm / 3),
-              z: Math.round(activeVehicle.lengthCm / 2),
-            }
-      const rearPct =
-        activeVehicle.lengthCm > 0
-          ? Math.min(100, Math.max(0, (cg.z / activeVehicle.lengthCm) * 100))
-          : 50
-      const frontPct = Math.round((100 - rearPct) * 10) / 10
-      const rearRounded = Math.round(rearPct * 10) / 10
+      // Scope CG calculation identically to Container 1 when multiple containers exist, matching Load Studio
+      const primaryContainerBoxes =
+        (activeShipment.containerCount ?? 1) > 1
+          ? placed.filter((b) => (b.containerIndex ?? 1) === 1)
+          : placed
+      const bal = computeContainerBalance(
+        primaryContainerBoxes.map((b) => ({
+          id: b.id,
+          weightKg: b.weightKg,
+          stopNumber: b.stopNumber,
+          posX: b.placedCoords.x,
+          posY: b.placedCoords.y,
+          posZ: b.placedCoords.z,
+          rotW: b.widthCm,
+          rotH: b.heightCm,
+          rotL: b.lengthCm,
+        })),
+        activeVehicle.lengthCm,
+        activeVehicle.widthCm,
+        activeVehicle.heightCm,
+        activeVehicle.maxPayloadKg,
+        primaryContainerBoxes.reduce((s, b) => s + b.weightKg, 0),
+      )
       return {
         placed,
         unplaced,
@@ -454,13 +488,10 @@ export function App() {
           activeVehicle.maxPayloadKg > 0
             ? (totalWt / activeVehicle.maxPayloadKg) * 100
             : 0,
-        centerOfGravity: cg,
-        frontAxlePct: frontPct,
-        rearAxlePct: rearRounded,
-        cgStatus:
-          frontPct > 65 || rearRounded > 65
-            ? ('Rear Heavy' as const)
-            : ('Balanced CG' as const),
+        centerOfGravity: bal.cg,
+        frontAxlePct: bal.frontPct,
+        rearAxlePct: bal.rearPct,
+        cgStatus: bal.cgStatus,
       }
     }
     return computeLoadPlan(packages, activeVehicle)
@@ -492,15 +523,15 @@ export function App() {
     setShipments([])
     setActiveShipmentId('')
     setPackagesByShipment({})
-    setScanEvents([])
-    setDiscrepancies([])
-    setStopSummary([])
+    setScanEventsByShipment({})
+    setDiscrepanciesByShipment({})
+    setStopSummaryByShipment({})
     setDraftRows([])
     setSelectedDrawerPkgId(null)
     setFocusedPlannerPkgId(null)
     setAuthUser(user)
     setAuthModalOpen(false)
-    void syncShipmentFromBackend()
+    void syncShipmentFromBackend(undefined, user)
     showToast(
       isNew
         ? `Account created! Your 10-digit UID is ${user.uid}`
@@ -516,9 +547,9 @@ export function App() {
     setShipments([])
     setActiveShipmentId('')
     setPackagesByShipment({})
-    setScanEvents([])
-    setDiscrepancies([])
-    setStopSummary([])
+    setScanEventsByShipment({})
+    setDiscrepanciesByShipment({})
+    setStopSummaryByShipment({})
     setDraftRows([])
     setSelectedDrawerPkgId(null)
     setFocusedPlannerPkgId(null)
@@ -530,7 +561,15 @@ export function App() {
     setActiveShipmentId(id)
     setSelectedDrawerPkgId(null)
     setFocusedPlannerPkgId(null)
+    setIsBackgroundSyncing(true)
     void syncShipmentFromBackend(id)
+      .catch((err) => {
+        showToast(
+          err instanceof ApiError ? err.message : `Failed to load shipment ${id}`,
+          'info',
+        )
+      })
+      .finally(() => setIsBackgroundSyncing(false))
   }
 
   const handleSelectVehicle = (
@@ -928,6 +967,7 @@ export function App() {
           onOpenNewShipment={() => setNewShipmentOpen(true)}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           totalPackages={packages.length}
+          hasHydratedActivePackages={hasHydratedActivePackages}
           backendHealth={backendHealth}
           isInitialLoading={isInitialLoading}
           isBackgroundSyncing={isBackgroundSyncing}
@@ -958,8 +998,11 @@ export function App() {
           <Suspense fallback={<ViewSkeleton />}>
           {activeScreen === 'overview' && (
             <OverviewPage
+              key={activeShipment?.id || 'empty'}
+              shipmentId={activeShipment?.id || ''}
               hasShipment={hasShipment}
               isInitialLoading={isInitialLoading}
+              isLoadingShipment={!hasHydratedActivePackages && isBackgroundSyncing}
               packages={packages}
               scanEvents={scanEvents}
               discrepancies={discrepancies}
@@ -1054,8 +1097,9 @@ export function App() {
           )}
 
           {activeScreen === 'qr-verification' && (
-            <ErrorBoundary fallbackTitle="QR Verification Console encountered an error">
+            <ErrorBoundary key={activeShipment?.id || 'empty'} fallbackTitle="QR Verification Console encountered an error">
               <LazyQrVerificationPage
+                key={activeShipment?.id || 'empty'}
                 hasShipment={hasShipment}
                 packages={packages}
                 scanEvents={scanEvents}
@@ -1071,11 +1115,15 @@ export function App() {
 
           {activeScreen === 'custody-alerts' && (
             <LazyCustodyAlertsPage
+              key={activeShipment?.id || 'empty'}
+              shipmentId={activeShipment?.id || ''}
               hasShipment={hasShipment}
               packages={packages}
               scanEvents={scanEvents}
               discrepancies={discrepancies}
               stopSummary={stopSummary}
+              totalStops={activeShipment?.totalStops ?? 1}
+              stopsConfig={activeShipment?.stopsConfig}
               onUpdateDiscrepancyStatus={(id, status) =>
                 void handleUpdateDiscrepancyStatus(id, status)
               }
@@ -1086,6 +1134,7 @@ export function App() {
 
           {activeScreen === 'reports-labels' && (
             <LazyReportsLabelsPage
+              key={activeShipment?.id || 'empty'}
               hasShipment={hasShipment}
               shipment={reportShipment}
               packages={packages}

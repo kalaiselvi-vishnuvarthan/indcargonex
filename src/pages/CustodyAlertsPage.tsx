@@ -15,25 +15,32 @@ import type {
   DiscrepancyAlert,
   DiscrepancyStatus,
   ScanEvent,
+  StopConfig,
 } from '../types/cargo'
 
 interface CustodyAlertsPageProps {
+  shipmentId?: string
   hasShipment: boolean
   packages: CargoPackage[]
   scanEvents: ScanEvent[]
   discrepancies: DiscrepancyAlert[]
   stopSummary?: ApiCustodyStopSummary[]
+  totalStops?: number
+  stopsConfig?: StopConfig[]
   onUpdateDiscrepancyStatus: (id: string, status: DiscrepancyStatus) => void
   onSelectPackage: (pkg: CargoPackage) => void
   onNavigate?: (screen: 'load-studio') => void
 }
 
 export const CustodyAlertsPage: React.FC<CustodyAlertsPageProps> = ({
+  shipmentId = '',
   hasShipment,
   packages,
   scanEvents,
   discrepancies,
   stopSummary = [],
+  totalStops = 1,
+  stopsConfig = [],
   onUpdateDiscrepancyStatus,
   onSelectPackage,
   onNavigate,
@@ -41,6 +48,27 @@ export const CustodyAlertsPage: React.FC<CustodyAlertsPageProps> = ({
   const [activeTab, setActiveTab] = useState<'queue' | 'timeline'>('queue')
   const [selectedPkgId, setSelectedPkgId] = useState<string>('')
   const [pkgSearch, setPkgSearch] = useState('')
+  void shipmentId
+
+  const scopedStopSummary = useMemo(() => {
+    const validStopNumbers = new Set<number>()
+    for (let n = 1; n <= Math.max(1, totalStops); n++) validStopNumbers.add(n)
+    for (const c of stopsConfig) {
+      if (c.stopNumber >= 1) validStopNumbers.add(c.stopNumber)
+    }
+    for (const p of packages) {
+      if (p.stopNumber >= 1) validStopNumbers.add(p.stopNumber)
+    }
+    const cityByStop = new Map(stopsConfig.map((s) => [s.stopNumber, s.city]))
+    return stopSummary
+      .filter((st) => validStopNumbers.has(st.stop_number))
+      .map((st) => {
+        const cfgCity = cityByStop.get(st.stop_number)
+        return cfgCity && (!st.receiver_name || st.receiver_name.startsWith('Stop '))
+          ? { ...st, receiver_name: `Stop ${st.stop_number} · ${cfgCity}` }
+          : st
+      })
+  }, [stopSummary, totalStops, stopsConfig, packages])
 
   const counts = useMemo(() => {
     const active = discrepancies.filter((d) => d.status !== 'resolved')
@@ -174,9 +202,9 @@ export const CustodyAlertsPage: React.FC<CustodyAlertsPageProps> = ({
       </div>
 
       {/* Turso Stop Delivery & Short-Delivered Summary */}
-      {stopSummary.length > 0 && (
+      {scopedStopSummary.length > 0 && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {stopSummary.map((st) => (
+          {scopedStopSummary.map((st) => (
             <div
               key={st.stop_number}
               className="rounded-lg border border-[#E2E8F0] bg-white px-4 py-3"

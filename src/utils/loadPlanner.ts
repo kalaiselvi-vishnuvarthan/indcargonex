@@ -5,6 +5,165 @@ import type {
   VehiclePreset,
 } from '../types/cargo'
 
+export interface BalanceBoxInput {
+  id: string
+  weightKg: number
+  stopNumber?: number
+  posX: number
+  posY: number
+  posZ: number
+  rotW: number
+  rotH: number
+  rotL: number
+}
+
+export interface ContainerBalanceResult {
+  cg: { x: number; y: number; z: number }
+  frontPct: number
+  rearPct: number
+  leftPct: number
+  rightPct: number
+  cgStatus: PlacementResult['cgStatus']
+  swapSuggestion: string | null
+}
+
+/**
+ * Single source of truth for Front/Rear and Left/Right Center-of-Gravity calculations.
+ * Convention across backend optimizer, 3D viewer, Overview, and Load Studio:
+ * - z = 0 is Cab / Front bulkhead
+ * - z = lengthCm is Rear Door (Stop 1 unload side)
+ * - rearPct = (cg.z / lengthCm) * 100
+ * - frontPct = 100 - rearPct
+ */
+export function computeContainerBalanceFromCg(
+  cg: { x: number; y: number; z: number },
+  vehicleLengthCm: number,
+  vehicleWidthCm: number,
+  maxPayloadKg: number,
+  totalWeightKg: number,
+  placedBoxes: BalanceBoxInput[] = [],
+): ContainerBalanceResult {
+  const safeL = vehicleLengthCm > 0 ? vehicleLengthCm : 1
+  const safeW = vehicleWidthCm > 0 ? vehicleWidthCm : 1
+
+  const rearPct =
+    Math.round(Math.min(100, Math.max(0, (cg.z / safeL) * 100)) * 10) / 10
+  const frontPct = Math.round((100 - rearPct) * 10) / 10
+
+  const rightPct =
+    Math.round(Math.min(100, Math.max(0, (cg.x / safeW) * 100)) * 10) / 10
+  const leftPct = Math.round((100 - rightPct) * 10) / 10
+
+  let cgStatus: PlacementResult['cgStatus'] = 'Balanced CG'
+  if (maxPayloadKg > 0 && totalWeightKg > maxPayloadKg) {
+    cgStatus = 'Overweight'
+  } else if (frontPct > 62) {
+    cgStatus = 'Front Heavy'
+  } else if (rearPct > 62) {
+    cgStatus = 'Rear Heavy'
+  }
+
+  let swapSuggestion: string | null = null
+  if (placedBoxes.length >= 2) {
+    const maxStop = placedBoxes.reduce((m, b) => Math.max(m, b.stopNumber || 1), 1)
+    if (rearPct > 62) {
+      const rearHeavy = [...placedBoxes]
+        .filter((b) => b.posZ + b.rotL / 2 > safeL * 0.55)
+        .sort((a, b) => b.weightKg - a.weightKg)[0]
+      const frontLight = [...placedBoxes]
+        .filter(
+          (b) =>
+            b.posZ + b.rotL / 2 < safeL * 0.45 &&
+            (b.stopNumber || 1) === (rearHeavy?.stopNumber || 1),
+        )
+        .sort((a, b) => a.weightKg - b.weightKg)[0]
+      if (rearHeavy && frontLight && rearHeavy.weightKg > frontLight.weightKg * 1.25) {
+        swapSuggestion = `Rear-heavy (${rearPct.toFixed(0)}%): swap ${rearHeavy.id} (${rearHeavy.weightKg}kg) ↔ ${frontLight.id} (${frontLight.weightKg}kg)`
+      } else {
+        swapSuggestion = `Rear-heavy (${rearPct.toFixed(0)}%): shift heavy Stop ${maxStop} cargo forward toward cab`
+      }
+    } else if (frontPct > 62) {
+      const frontHeavy = [...placedBoxes]
+        .filter((b) => b.posZ + b.rotL / 2 < safeL * 0.45)
+        .sort((a, b) => b.weightKg - a.weightKg)[0]
+      const rearLight = [...placedBoxes]
+        .filter(
+          (b) =>
+            b.posZ + b.rotL / 2 > safeL * 0.55 &&
+            (b.stopNumber || 1) === (frontHeavy?.stopNumber || 1),
+        )
+        .sort((a, b) => a.weightKg - b.weightKg)[0]
+      if (frontHeavy && rearLight && frontHeavy.weightKg > rearLight.weightKg * 1.25) {
+        swapSuggestion = `Front-heavy (${frontPct.toFixed(0)}%): swap ${frontHeavy.id} (${frontHeavy.weightKg}kg) ↔ ${rearLight.id} (${rearLight.weightKg}kg)`
+      } else {
+        swapSuggestion = `Front-heavy (${frontPct.toFixed(0)}%): shift heavy pallets aft toward rear zone`
+      }
+    } else if (Math.abs(leftPct - rightPct) > 22) {
+      const heavySide = leftPct > rightPct ? 'left' : 'right'
+      swapSuggestion = `Lateral offset (${leftPct.toFixed(0)}% L / ${rightPct.toFixed(0)}% R): move dense crate off ${heavySide} wall`
+    }
+  }
+
+  return {
+    cg,
+    frontPct,
+    rearPct,
+    leftPct,
+    rightPct,
+    cgStatus,
+    swapSuggestion,
+  }
+}
+
+export function computeContainerBalance(
+  placedBoxes: BalanceBoxInput[],
+  vehicleLengthCm: number,
+  vehicleWidthCm: number,
+  vehicleHeightCm: number,
+  maxPayloadKg: number,
+  explicitTotalWeightKg?: number,
+): ContainerBalanceResult {
+  const placedWeight = placedBoxes.reduce((sum, b) => sum + (b.weightKg || 0), 0)
+  const effectiveWeight = explicitTotalWeightKg ?? placedWeight
+
+  const cg =
+    placedWeight > 0
+      ? {
+          x:
+            Math.round(
+              (placedBoxes.reduce((s, b) => s + b.weightKg * (b.posX + b.rotW / 2), 0) /
+                placedWeight) *
+                10,
+            ) / 10,
+          y:
+            Math.round(
+              (placedBoxes.reduce((s, b) => s + b.weightKg * (b.posY + b.rotH / 2), 0) /
+                placedWeight) *
+                10,
+            ) / 10,
+          z:
+            Math.round(
+              (placedBoxes.reduce((s, b) => s + b.weightKg * (b.posZ + b.rotL / 2), 0) /
+                placedWeight) *
+                10,
+            ) / 10,
+        }
+      : {
+          x: Math.round((vehicleWidthCm / 2) * 10) / 10,
+          y: Math.round((vehicleHeightCm / 3) * 10) / 10,
+          z: Math.round((vehicleLengthCm / 2) * 10) / 10,
+        }
+
+  return computeContainerBalanceFromCg(
+    cg,
+    vehicleLengthCm,
+    vehicleWidthCm,
+    maxPayloadKg,
+    effectiveWeight,
+    placedBoxes,
+  )
+}
+
 /**
  * Deterministic 3D LIFO zone-aware shelf-packer for IndCargoNex.
  *
@@ -12,19 +171,13 @@ import type {
  * - x: 0 (left wall) -> vehicle.widthCm (right wall)
  * - y: 0 (floor) -> vehicle.heightCm (roof)
  * - z: 0 (cab bulkhead) -> vehicle.lengthCm (rear door)
- *
- * Packing order:
- * Stop 3 (deepest toward cab, unloaded last) -> Stop 2 (middle) -> Stop 1 (nearest rear door, unloaded first).
- * Within a stop, heavier/non-fragile items are placed on lower layers before fragile items.
  */
 export function computeLoadPlan(
   packages: CargoPackage[],
   vehicle: VehiclePreset,
 ): PlacementResult {
   const ordered = [...packages].sort((a, b) => {
-    // Stop 3 first (z=0), then Stop 2, then Stop 1 (nearest rear door)
     if (a.stopNumber !== b.stopNumber) return b.stopNumber - a.stopNumber
-    // Non-fragile / heavier items first so they land on the floor
     if (a.fragile !== b.fragile) return a.fragile ? 1 : -1
     if (a.stackable !== b.stackable) return a.stackable ? -1 : 1
     return b.weightKg - a.weightKg
@@ -33,7 +186,6 @@ export function computeLoadPlan(
   const placed: Array<CargoPackage & { placedCoords: CargoCoordinates }> = []
   const unplaced: Array<{ pkg: CargoPackage; reason: string }> = []
 
-  // Shelf state: Z-slices -> X-columns -> Y-stack
   let sliceZ = 0
   let sliceDepth = 0
   let colX = 0
@@ -44,7 +196,6 @@ export function computeLoadPlan(
   let runningWeight = 0
 
   for (const pkg of ordered) {
-    // Check single-package dimensional & weight bounds
     if (
       pkg.lengthCm > vehicle.lengthCm ||
       pkg.widthCm > vehicle.widthCm ||
@@ -65,7 +216,6 @@ export function computeLoadPlan(
       continue
     }
 
-    // Start a fresh Z-zone when switching delivery stops so stops never interleave behind each other
     if (currentStop !== null && pkg.stopNumber !== currentStop) {
       sliceZ += sliceDepth
       sliceDepth = 0
@@ -79,7 +229,6 @@ export function computeLoadPlan(
     const tryFitInCurrentColumn = (): boolean => {
       if (colNonStackable) return false
       if (colWidth === 0) return false
-      // Must fit in current column width & slice depth & remaining Y height
       return (
         pkg.widthCm <= colWidth &&
         pkg.lengthCm <= sliceDepth &&
@@ -88,7 +237,6 @@ export function computeLoadPlan(
     }
 
     if (!tryFitInCurrentColumn()) {
-      // Move to next X column in current Z-slice
       const nextX = colX + colWidth
       if (
         nextX + pkg.widthCm <= vehicle.widthCm &&
@@ -100,7 +248,6 @@ export function computeLoadPlan(
         colNonStackable = false
         sliceDepth = Math.max(sliceDepth, pkg.lengthCm)
       } else {
-        // Start a new Z-slice
         const nextSliceZ = sliceZ + sliceDepth
         if (nextSliceZ + pkg.lengthCm > vehicle.lengthCm) {
           unplaced.push({
@@ -118,7 +265,6 @@ export function computeLoadPlan(
       }
     }
 
-    // Place package at (colX, stackY, sliceZ)
     const placedCoords: CargoCoordinates = {
       x: colX,
       y: stackY,
@@ -155,41 +301,25 @@ export function computeLoadPlan(
       ? Number(((totalWeightKg / vehicle.maxPayloadKg) * 100).toFixed(1))
       : 0
 
-  // Center of Gravity weighted by mass of placed items
-  let cgX = vehicle.widthCm / 2
-  let cgY = vehicle.heightCm / 3
-  let cgZ = vehicle.lengthCm / 2
+  const balance = computeContainerBalance(
+    placed.map((p) => ({
+      id: p.id,
+      weightKg: p.weightKg,
+      stopNumber: p.stopNumber,
+      posX: p.placedCoords.x,
+      posY: p.placedCoords.y,
+      posZ: p.placedCoords.z,
+      rotW: p.widthCm,
+      rotH: p.heightCm,
+      rotL: p.lengthCm,
+    })),
+    vehicle.lengthCm,
+    vehicle.widthCm,
+    vehicle.heightCm,
+    vehicle.maxPayloadKg,
+    totalWeightKg,
+  )
 
-  if (runningWeight > 0) {
-    let wx = 0
-    let wy = 0
-    let wz = 0
-    for (const p of placed) {
-      wx += p.weightKg * (p.placedCoords.x + p.widthCm / 2)
-      wy += p.weightKg * (p.placedCoords.y + p.heightCm / 2)
-      wz += p.weightKg * (p.placedCoords.z + p.lengthCm / 2)
-    }
-    cgX = Math.round(wx / runningWeight)
-    cgY = Math.round(wy / runningWeight)
-    cgZ = Math.round(wz / runningWeight)
-  }
-
-  // Front/rear axle split estimate (z=0 is front cab bulkhead, z=lengthCm is rear door)
-  const rearRatio = vehicle.lengthCm > 0 ? cgZ / vehicle.lengthCm : 0.5
-  const clampedRear = Math.min(0.85, Math.max(0.15, rearRatio))
-  const rearAxlePct = Math.round(clampedRear * 100)
-  const frontAxlePct = 100 - rearAxlePct
-
-  let cgStatus: PlacementResult['cgStatus'] = 'Balanced CG'
-  if (totalWeightKg > vehicle.maxPayloadKg) {
-    cgStatus = 'Overweight'
-  } else if (frontAxlePct > 62) {
-    cgStatus = 'Front Heavy'
-  } else if (rearAxlePct > 62) {
-    cgStatus = 'Rear Heavy'
-  }
-
-  // Keep totalCargoVol available via placedVol
   void totalCargoVol
 
   return {
@@ -199,9 +329,9 @@ export function computeLoadPlan(
     volumeUtilizationPct,
     totalWeightKg,
     payloadUtilizationPct,
-    centerOfGravity: { x: cgX, y: cgY, z: cgZ },
-    frontAxlePct,
-    rearAxlePct,
-    cgStatus,
+    centerOfGravity: balance.cg,
+    frontAxlePct: balance.frontPct,
+    rearAxlePct: balance.rearPct,
+    cgStatus: balance.cgStatus,
   }
 }

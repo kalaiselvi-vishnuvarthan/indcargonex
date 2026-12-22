@@ -19,6 +19,7 @@ import * as THREE from 'three'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { getStopColorHex } from '../data/mockData'
 import type { StopNumber, VehiclePreset } from '../types/cargo'
+import { computeContainerBalanceFromCg } from '../utils/loadPlanner'
 
 export interface ViewerPlacedBox {
   id: string
@@ -88,40 +89,37 @@ const MARKER_MAT_UPRIGHT = new THREE.MeshBasicMaterial({
 const MARKER_MAT_FLAGGED = new THREE.MeshBasicMaterial({ color: '#EF4444' })
 
 const standardMatCache = new Map<string, THREE.MeshStandardMaterial>()
-const ghostMatCache = new Map<string, THREE.MeshBasicMaterial>()
 
 function getCachedStandardMaterial(
   color: string,
   isCurrent: boolean,
   isSelected: boolean,
   isFlagged: boolean,
+  isGhost: boolean,
 ): THREE.MeshStandardMaterial {
-  const key = `${color}|${isCurrent ? 1 : 0}|${isSelected ? 1 : 0}|${isFlagged ? 1 : 0}`
+  const key = `${color}|${isCurrent ? 1 : 0}|${isSelected ? 1 : 0}|${isFlagged ? 1 : 0}|${isGhost ? 1 : 0}`
   let mat = standardMatCache.get(key)
   if (!mat) {
     mat = new THREE.MeshStandardMaterial({
       color,
       roughness: 0.55,
       metalness: 0.05,
+      transparent: isGhost,
+      opacity: isGhost ? 0.2 : 1,
+      depthWrite: !isGhost,
       emissive: isFlagged ? '#EF4444' : isCurrent ? '#F59E0B' : isSelected ? '#FFFFFF' : '#000000',
-      emissiveIntensity: isFlagged ? 0.28 : isCurrent ? 0.35 : isSelected ? 0.2 : 0,
+      emissiveIntensity: isGhost ? 0 : isFlagged ? 0.28 : isCurrent ? 0.35 : isSelected ? 0.2 : 0,
     })
+    mat.needsUpdate = true
     standardMatCache.set(key, mat)
-  }
-  return mat
-}
-
-function getCachedGhostMaterial(color: string, opacity = 0.07): THREE.MeshBasicMaterial {
-  const key = `${color}|${opacity}`
-  let mat = ghostMatCache.get(key)
-  if (!mat) {
-    mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-    })
-    ghostMatCache.set(key, mat)
+  } else {
+    const nextOpacity = isGhost ? 0.2 : 1
+    if (mat.transparent !== isGhost || mat.opacity !== nextOpacity || mat.depthWrite !== !isGhost) {
+      mat.transparent = isGhost
+      mat.opacity = nextOpacity
+      mat.depthWrite = !isGhost
+      mat.needsUpdate = true
+    }
   }
   return mat
 }
@@ -263,29 +261,20 @@ const CargoMesh: React.FC<CargoMeshProps> = React.memo(
       baseColor = getFragilityColor(box)
     }
 
-    if (isGhost) {
-      return (
-        <group position={[cx, cy, cz]}>
-          <mesh
-            geometry={SHARED_UNIT_BOX_GEO}
-            material={getCachedGhostMaterial(baseColor, 0.07)}
-            scale={[w, h, l]}
-          />
-          <lineSegments
-            geometry={SHARED_UNIT_EDGES_GEO}
-            material={EDGE_MAT_GHOST}
-            scale={[w, h, l]}
-          />
-        </group>
-      )
-    }
-
-    const boxMat = getCachedStandardMaterial(baseColor, isCurrent, isSelected, isFlagged)
-    const edgeMat = isFlagged
-      ? EDGE_MAT_FLAGGED
-      : isCurrent || isSelected
-        ? EDGE_MAT_ACTIVE
-        : EDGE_MAT_DEFAULT
+    const boxMat = getCachedStandardMaterial(
+      baseColor,
+      isCurrent,
+      isSelected,
+      isFlagged,
+      isGhost,
+    )
+    const edgeMat = isGhost
+      ? EDGE_MAT_GHOST
+      : isFlagged
+        ? EDGE_MAT_FLAGGED
+        : isCurrent || isSelected
+          ? EDGE_MAT_ACTIVE
+          : EDGE_MAT_DEFAULT
 
     return (
       <group position={[cx, cy, cz]}>
@@ -293,8 +282,8 @@ const CargoMesh: React.FC<CargoMeshProps> = React.memo(
           geometry={SHARED_UNIT_BOX_GEO}
           material={boxMat}
           scale={[w, h, l]}
-          castShadow
-          receiveShadow
+          castShadow={!isGhost}
+          receiveShadow={!isGhost}
           onPointerOver={(e) => {
             e.stopPropagation()
             onHover(box)
@@ -314,7 +303,7 @@ const CargoMesh: React.FC<CargoMeshProps> = React.memo(
           scale={[w, h, l]}
         />
 
-        {box.fragile && (
+        {!isGhost && box.fragile && (
           <mesh
             geometry={SHARED_UNIT_PLANE_GEO}
             material={MARKER_MAT_FRAGILE}
@@ -323,7 +312,7 @@ const CargoMesh: React.FC<CargoMeshProps> = React.memo(
             scale={[Math.min(w * 0.45, 0.22), Math.min(l * 0.45, 0.22), 1]}
           />
         )}
-        {box.keepUpright && (
+        {!isGhost && box.keepUpright && (
           <mesh
             geometry={SHARED_UNIT_RING_GEO}
             material={MARKER_MAT_UPRIGHT}
@@ -359,7 +348,7 @@ export const Container3DViewer: React.FC<Container3DViewerProps> = ({
 }) => {
   const [colorMode, setColorMode] = useState<ColorMode>('stop')
   const [showCg, setShowCg] = useState(true)
-  const [showGhost, setShowGhost] = useState(true)
+  const [showGhost, setShowGhost] = useState(false)
   const [unloadMode, setUnloadMode] = useState(false)
   const [xrayStopFilter, setXrayStopFilter] = useState<number | 'all'>('all')
   const [preset, setPreset] = useState<CameraPreset>('iso')
@@ -464,44 +453,18 @@ export const Container3DViewer: React.FC<Container3DViewerProps> = ({
     [maxStop],
   )
 
-  // CG balance percentages & deterministic swap suggestion (memoized)
+  // Unified CG balance percentages & deterministic swap suggestion (same z=0 Cab convention)
   const cgBalance = useMemo(() => {
-    const frontRearPct =
-      vehicle.lengthCm > 0
-        ? Math.min(100, Math.max(0, Math.round((cg.z / vehicle.lengthCm) * 100)))
-        : 50
-    const frontPct = 100 - frontRearPct
-    const rearPct = frontRearPct
-    const rightPct =
-      vehicle.widthCm > 0
-        ? Math.min(100, Math.max(0, Math.round((cg.x / vehicle.widthCm) * 100)))
-        : 50
-    const leftPct = 100 - rightPct
-
-    let swapSuggestion: string | null = null
-    if (placedBoxes.length >= 2) {
-      if (rearPct > 62) {
-        const rearHeavy = [...placedBoxes]
-          .filter((b) => b.posZ + b.rotL / 2 > vehicle.lengthCm * 0.55)
-          .sort((a, b) => b.weightKg - a.weightKg)[0]
-        const frontLight = [...placedBoxes]
-          .filter((b) => b.posZ + b.rotL / 2 < vehicle.lengthCm * 0.45 && b.stopNumber === (rearHeavy?.stopNumber ?? b.stopNumber))
-          .sort((a, b) => a.weightKg - b.weightKg)[0]
-        if (rearHeavy && frontLight && rearHeavy.weightKg > frontLight.weightKg * 1.25) {
-          swapSuggestion = `Rear-heavy (${rearPct}%): swap ${rearHeavy.id} (${rearHeavy.weightKg}kg) ↔ ${frontLight.id} (${frontLight.weightKg}kg)`
-        } else {
-          swapSuggestion = `Rear-heavy (${rearPct}%): shift heavy Stop ${maxStop} cargo forward toward cab`
-        }
-      } else if (frontPct > 62) {
-        swapSuggestion = `Front-heavy (${frontPct}%): shift heavy non-fragile pallets slightly aft`
-      } else if (Math.abs(leftPct - rightPct) > 22) {
-        const heavySide = leftPct > rightPct ? 'left' : 'right'
-        swapSuggestion = `Lateral offset (${leftPct}% L / ${rightPct}% R): move dense crate off ${heavySide} wall`
-      }
-    }
-
-    return { frontPct, rearPct, leftPct, rightPct, swapSuggestion }
-  }, [cg.x, cg.z, vehicle.lengthCm, vehicle.widthCm, placedBoxes, maxStop])
+    const totalWt = placedBoxes.reduce((s, b) => s + (b.weightKg || 0), 0)
+    return computeContainerBalanceFromCg(
+      cg,
+      vehicle.lengthCm,
+      vehicle.widthCm,
+      vehicle.maxPayloadKg,
+      totalWt,
+      placedBoxes,
+    )
+  }, [cg, vehicle.lengthCm, vehicle.widthCm, vehicle.maxPayloadKg, placedBoxes])
 
   const V_W = vehicle.widthCm / 100
   const V_H = vehicle.heightCm / 100
@@ -613,55 +576,54 @@ export const Container3DViewer: React.FC<Container3DViewerProps> = ({
           aria-pressed={showGhost}
           className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium ${
             showGhost
-              ? 'border-[#CBD5E1] bg-[#F1F5F9] text-[#0F172A]'
-              : 'border-[#E2E8F0] bg-white text-[#64748B]'
+              ? 'border-[#0F172A] bg-[#0F172A] text-white'
+              : 'border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC]'
           }`}
+          title="Toggle Ghost / X-Ray view to inspect interior cargo and CG"
         >
           <Eye className="h-3 w-3" strokeWidth={1.75} />
           Ghost
         </button>
 
-        {maxStop > 1 && (
-          <>
-            <span className="h-4 w-px bg-[#E2E8F0]" aria-hidden="true" />
-            <div className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#64748B]">
-              <Layers className="h-3 w-3" strokeWidth={1.75} />
-              <span className="hidden sm:inline">X-Ray:</span>
+        <>
+          <span className="h-4 w-px bg-[#E2E8F0]" aria-hidden="true" />
+          <div className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#64748B]">
+            <Layers className="h-3 w-3" strokeWidth={1.75} />
+            <span className="hidden sm:inline">X-Ray:</span>
+            <button
+              type="button"
+              onClick={() => setXrayStopFilter('all')}
+              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                xrayStopFilter === 'all'
+                  ? 'bg-[#0F172A] text-white'
+                  : 'bg-[#F8FAFC] text-[#475569] hover:bg-[#E2E8F0]'
+              }`}
+            >
+              All
+            </button>
+            {dynamicStops.map((sn) => (
               <button
+                key={sn}
                 type="button"
-                onClick={() => setXrayStopFilter('all')}
-                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                  xrayStopFilter === 'all'
-                    ? 'bg-[#0F172A] text-white'
+                onClick={() =>
+                  setXrayStopFilter((prev) => (prev === sn ? 'all' : sn))
+                }
+                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                  xrayStopFilter === sn
+                    ? 'text-white'
                     : 'bg-[#F8FAFC] text-[#475569] hover:bg-[#E2E8F0]'
                 }`}
+                style={
+                  xrayStopFilter === sn
+                    ? { backgroundColor: getStopColorHex(sn) }
+                    : undefined
+                }
               >
-                All
+                S{sn}
               </button>
-              {dynamicStops.map((sn) => (
-                <button
-                  key={sn}
-                  type="button"
-                  onClick={() =>
-                    setXrayStopFilter((prev) => (prev === sn ? 'all' : sn))
-                  }
-                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-                    xrayStopFilter === sn
-                      ? 'text-white'
-                      : 'bg-[#F8FAFC] text-[#475569] hover:bg-[#E2E8F0]'
-                  }`}
-                  style={
-                    xrayStopFilter === sn
-                      ? { backgroundColor: getStopColorHex(sn) }
-                      : undefined
-                  }
-                >
-                  S{sn}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
+            ))}
+          </div>
+        </>
       </div>
 
       {/* Floating Legend Top-Right */}
@@ -889,9 +851,16 @@ export const Container3DViewer: React.FC<Container3DViewerProps> = ({
           {/* Placed Cargo Boxes */}
           {placedBoxes.map((box) => {
             const hiddenByStep = box.loadStep > currentStep
+            if (hiddenByStep && !showGhost) return null
+
             const hiddenByXray =
               xrayStopFilter !== 'all' && box.stopNumber !== xrayStopFilter
-            if (hiddenByStep && !showGhost) return null
+            const focusedId =
+              selectedBoxId ||
+              hoveredBox?.id ||
+              (currentStep < totalSteps ? currentStepBox?.id ?? null : null)
+            const dimmedByGhostToggle =
+              showGhost && (hiddenByStep || (focusedId ? box.id !== focusedId : true))
 
             return (
               <CargoMesh
@@ -904,7 +873,7 @@ export const Container3DViewer: React.FC<Container3DViewerProps> = ({
                 senderColor={senderColorMap.get(box.senderId || 'USER')?.color}
                 isCurrent={box.loadStep === currentStep}
                 isSelected={box.id === selectedBoxId}
-                isGhost={hiddenByStep || hiddenByXray}
+                isGhost={hiddenByStep || hiddenByXray || dimmedByGhostToggle}
                 isFlagged={flaggedSet.has(box.id)}
                 onHover={setHoveredBox}
                 onClick={(b) => {

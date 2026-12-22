@@ -13,6 +13,7 @@ interface HeaderProps {
   onOpenNewShipment: () => void
   onOpenMobileNav: () => void
   totalPackages: number
+  hasHydratedActivePackages?: boolean
   backendHealth: BackendHealth
   isInitialLoading?: boolean
   isBackgroundSyncing?: boolean
@@ -38,6 +39,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenNewShipment,
   onOpenMobileNav,
   totalPackages,
+  hasHydratedActivePackages = true,
   backendHealth,
   isInitialLoading = false,
   isBackgroundSyncing = false,
@@ -93,7 +95,7 @@ export const Header: React.FC<HeaderProps> = ({
             ) : (
               shipments.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.id === activeShipmentId
+                  {s.id === activeShipmentId && hasHydratedActivePackages
                     ? s.routeLabel.replace(/\(\d+ pkgs\)$/, `(${totalPackages} pkgs)`)
                     : s.routeLabel}
                 </option>
