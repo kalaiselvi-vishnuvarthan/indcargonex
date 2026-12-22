@@ -388,6 +388,27 @@ export function App() {
 
   const activeShipment =
     shipments.find((s) => s.id === activeShipmentId) || shipments[0] || null
+  const syncedShipmentId = activeShipment?.id || ''
+  const prevSyncedShipmentRef = useRef<string>('')
+  const {
+    setActiveContainerId: setNetworkActiveContainerId,
+    containers: networkContainers,
+  } = network
+
+  // Automatically highlight the matching container only when activeShipmentId changes
+  useEffect(() => {
+    if (!syncedShipmentId || syncedShipmentId === prevSyncedShipmentRef.current) {
+      return
+    }
+    prevSyncedShipmentRef.current = syncedShipmentId
+    const matchingContainer = networkContainers.find(
+      (c) =>
+        c.id === syncedShipmentId || c.id.startsWith(`${syncedShipmentId}-C`),
+    )
+    if (matchingContainer) {
+      setNetworkActiveContainerId(matchingContainer.id)
+    }
+  }, [syncedShipmentId, networkContainers, setNetworkActiveContainerId])
   const activeVehicle = useMemo(() => {
     if (activeShipment?.vehicleId === 'custom' && activeShipment.customVehicle) {
       const cv = activeShipment.customVehicle

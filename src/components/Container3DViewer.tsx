@@ -210,7 +210,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
       dampingFactor={0.08}
       maxPolarAngle={Math.PI / 2 - 0.02}
       minDistance={1.2}
-      maxDistance={24}
+      maxDistance={Math.max(32, Math.max(vehicle.lengthCm, vehicle.widthCm, vehicle.heightCm) / 25)}
     />
   )
 }
@@ -760,6 +760,9 @@ export const Container3DViewer: React.FC<Container3DViewerProps> = ({
           frameloop={isPageVisible ? (isPlaying ? 'always' : 'demand') : 'never'}
           dpr={[1, 2]}
           camera={{ position: [4.6, 3.3, 4.8], fov: 40, near: 0.1, far: 100 }}
+          onCreated={({ invalidate }) => {
+            invalidate()
+          }}
         >
           <color attach="background" args={['#F1F5F9']} />
           <ambientLight intensity={0.75} />
@@ -773,14 +776,14 @@ export const Container3DViewer: React.FC<Container3DViewerProps> = ({
 
           <Grid
             position={[0, -0.002, 0]}
-            args={[14, 14]}
+            args={[Math.max(14, Math.ceil(V_L * 1.8)), Math.max(14, Math.ceil(V_L * 1.8))]}
             cellSize={0.5}
             cellThickness={0.6}
             cellColor="#CBD5E1"
             sectionSize={2}
             sectionThickness={1}
             sectionColor="#94A3B8"
-            fadeDistance={18}
+            fadeDistance={Math.max(18, Math.ceil(V_L * 2.5))}
           />
 
           <CameraRig

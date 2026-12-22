@@ -222,7 +222,7 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E293B]"
               >
                 <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
-                Sync Active Shipment ({activeShipmentId})
+                Manual Sync: {activeShipmentId}
               </button>
             )}
             <button
@@ -340,7 +340,7 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
                 <p className="mt-0.5 text-xs text-[#64748B]">
                   {activeContainer.stops && activeContainer.stops.length > 0
                     ? `Stops: ${activeContainer.stops.join(' · ')}`
-                    : 'Direct Port-to-Port Sea corridor (stops: [])'}
+                    : 'Direct port-to-port sea corridor'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -754,6 +754,7 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
             </div>
 
             <Suspense
+              key={`${activeShipmentId || 'none'}-${activeContainer.id}`}
               fallback={
                 <div className="flex flex-1 items-center justify-center bg-[#F1F5F9] text-xs font-medium text-[#64748B]">
                   Loading 3D Three.js Container Viewport...
@@ -762,6 +763,7 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
             >
               {activePlan && (
                 <LazyContainer3DViewer
+                  key={`${activeShipmentId || 'none'}-${activeContainer.id}`}
                   vehicle={activeSpec}
                   placedBoxes={viewerBoxes}
                   cg={activePlan.centerOfGravity}

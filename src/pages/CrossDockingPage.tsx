@@ -92,7 +92,7 @@ export const CrossDockingPage: React.FC<CrossDockingPageProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-md bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E293B]"
               >
                 <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
-                Sync Active Shipment ({activeShipmentId})
+                Manual Sync: {activeShipmentId}
               </button>
             )}
             <button

@@ -46,13 +46,15 @@ export function computeContainerBalanceFromCg(
   const safeL = vehicleLengthCm > 0 ? vehicleLengthCm : 1
   const safeW = vehicleWidthCm > 0 ? vehicleWidthCm : 1
 
-  const rearPct =
-    Math.round(Math.min(100, Math.max(0, (cg.z / safeL) * 100)) * 10) / 10
-  const frontPct = Math.round((100 - rearPct) * 10) / 10
+  const rawRearPct = Math.min(100, Math.max(0, (cg.z / safeL) * 100))
+  const rawFrontPct = 100 - rawRearPct
+  const frontPct = Math.round(rawFrontPct)
+  const rearPct = 100 - frontPct
 
-  const rightPct =
-    Math.round(Math.min(100, Math.max(0, (cg.x / safeW) * 100)) * 10) / 10
-  const leftPct = Math.round((100 - rightPct) * 10) / 10
+  const rawRightPct = Math.min(100, Math.max(0, (cg.x / safeW) * 100))
+  const rawLeftPct = 100 - rawRightPct
+  const leftPct = Math.round(rawLeftPct)
+  const rightPct = 100 - leftPct
 
   let cgStatus: PlacementResult['cgStatus'] = 'Balanced CG'
   if (maxPayloadKg > 0 && totalWeightKg > maxPayloadKg) {

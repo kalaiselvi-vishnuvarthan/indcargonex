@@ -213,10 +213,10 @@ export const ContainerSwitcherBar: React.FC<ContainerSwitcherBarProps> = ({
                 onNavigateToNetwork()
               }}
               className="inline-flex items-center gap-1 rounded-md border border-[#A5F3FC] bg-[#ECFEFF] px-2.5 py-1 text-[11px] font-semibold text-[#0E7490] hover:bg-[#CFFAFE]"
-              title={`Import ${activeShipmentId || 'active shipment'} containers and packages into fleet`}
+              title={`Manual pull: import ${activeShipmentId || 'active shipment'} containers and packages into fleet`}
             >
               <RefreshCw className="h-3 w-3" strokeWidth={2} />
-              Sync {activeShipmentId || 'Shipment'}
+              Manual Sync: {activeShipmentId || 'Shipment'}
             </button>
           )}
         </div>
