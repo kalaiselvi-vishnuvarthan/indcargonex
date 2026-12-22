@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react'
+import { useLiveContainerBeacon } from '../../hooks/useContainerNetwork'
 import type { ContainerNode } from '../../types/network'
 import { resolveLocationCoord } from '../../utils/networkGeo'
 
@@ -7,6 +8,8 @@ interface RouteSchematicSvgProps {
 }
 
 export const RouteSchematicSvg: React.FC<RouteSchematicSvgProps> = ({ container }) => {
+  const liveLocation = useLiveContainerBeacon(container.id, container.location)
+
   const geometry = useMemo(() => {
     const legs = container.legs
     const count = Math.max(1, legs.length)
@@ -54,7 +57,7 @@ export const RouteSchematicSvg: React.FC<RouteSchematicSvgProps> = ({ container 
       const activeIdx = Math.min(container.activeLegIndex, segments.length - 1)
       const seg = segments[activeIdx]
       let t = 0.5
-      if (container.location) {
+      if (liveLocation) {
         const sGeo = resolveLocationCoord(seg.leg.from)
         const eGeo = resolveLocationCoord(seg.leg.to)
         const dLat = eGeo.lat - sGeo.lat
@@ -62,8 +65,8 @@ export const RouteSchematicSvg: React.FC<RouteSchematicSvgProps> = ({ container 
         const denom = dLat * dLat + dLng * dLng
         if (denom > 0.0001) {
           const rawT =
-            ((container.location.lat - sGeo.lat) * dLat +
-              (container.location.lng - sGeo.lng) * dLng) /
+            ((liveLocation.lat - sGeo.lat) * dLat +
+              (liveLocation.lng - sGeo.lng) * dLng) /
             denom
           t = Math.max(0.08, Math.min(0.92, rawT))
         }
@@ -84,7 +87,7 @@ export const RouteSchematicSvg: React.FC<RouteSchematicSvgProps> = ({ container 
     }
 
     return { width, height, points, segments, beaconPt }
-  }, [container.legs, container.origin, container.destination, container.liveBroadcast, container.activeLegIndex, container.location])
+  }, [container.legs, container.origin, container.destination, container.liveBroadcast, container.activeLegIndex, liveLocation])
 
   return (
     <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3">

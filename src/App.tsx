@@ -8,7 +8,7 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary'
 import { NewShipmentModal } from './components/ui/NewShipmentModal'
 import { PackageDetailDrawer } from './components/ui/PackageDetailDrawer'
 import { VEHICLE_PRESETS } from './data/mockData'
-import { useContainerNetwork } from './hooks/useContainerNetwork'
+import { broadcastExternalQrScan, useContainerNetwork } from './hooks/useContainerNetwork'
 import { OverviewPage } from './pages/OverviewPage'
 
 const LazyNetworkOverviewPage = React.lazy(() =>
@@ -773,6 +773,9 @@ export function App() {
         checkpoint,
         simulation_kind: 'manual',
       })
+      if (res.ok && res.package_id) {
+        broadcastExternalQrScan(activeShipment.id, res.package_id, true)
+      }
       await syncShipmentFromBackend(activeShipment.id)
 
       return {
@@ -986,10 +989,12 @@ export function App() {
               onAddItemToContainer={network.addItemToContainer}
               onSwitchToLandLeg={network.switchToLandLeg}
               onAddStop={network.addStopToContainer}
+              onRemoveStop={network.removeStopFromContainer}
               onSetActiveLeg={network.setActiveLeg}
               onToggleLiveBroadcast={network.toggleLiveBroadcast}
               onSetBroadcastMode={network.setBroadcastMode}
               onUpdateManualLocation={network.updateContainerLocation}
+              onToggleSeal={network.toggleContainerSeal}
               onFlagIssue={network.flagContainerIssue}
               onVerifyNetworkQr={network.verifyNetworkQr}
               onSyncActiveShipment={() => {

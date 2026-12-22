@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   getExternalTelemetryProviders,
   subscribeTelemetryRegistry,
@@ -23,6 +23,11 @@ const STORAGE_KEY = 'indcargonex_network_state_v1'
 const CHANNEL_NAME = 'indcargonex-network'
 const TAB_ID = `tab-${Math.random().toString(36).slice(2, 10)}`
 
+export interface ActionOutcome {
+  ok: boolean
+  error?: string
+}
+
 interface PersistedNetworkState {
   containers: ContainerNode[]
   activeContainerId: string
@@ -33,15 +38,63 @@ type BroadcastMessagePayload =
   | {
       type: 'NETWORK_SYNC'
       senderTabId: string
+      fromRemote?: boolean
       state: PersistedNetworkState
+    }
+  | {
+      type: 'LOCATION_BEACON'
+      senderTabId: string
+      fromRemote?: boolean
+      containerId: string
+      beacon: LocationBeacon
     }
   | {
       type: 'QR_SCAN_EVENT'
       senderTabId: string
+      fromRemote?: boolean
       containerId: string
       itemId: string
       verified: boolean
     }
+
+// Isolated telemetry beacon store so 2s live location updates do NOT re-render App/3D trees
+let liveBeaconMap: Record<string, LocationBeacon> = {}
+const beaconListeners = new Set<() => void>()
+
+function emitBeaconListeners() {
+  beaconListeners.forEach((fn) => fn())
+}
+
+function setLiveBeaconInStore(containerId: string, beacon: LocationBeacon) {
+  liveBeaconMap = { ...liveBeaconMap, [containerId]: beacon }
+  emitBeaconListeners()
+}
+
+function hydrateLiveBeaconsFromContainers(containers: ContainerNode[]) {
+  const next: Record<string, LocationBeacon> = { ...liveBeaconMap }
+  for (const c of containers) {
+    if (c.location) next[c.id] = c.location
+  }
+  liveBeaconMap = next
+  emitBeaconListeners()
+}
+
+export function useLiveContainerBeacon(
+  containerId: string,
+  fallback?: LocationBeacon,
+): LocationBeacon | undefined {
+  const storeBeacon = useSyncExternalStore(
+    (listener) => {
+      beaconListeners.add(listener)
+      return () => {
+        beaconListeners.delete(listener)
+      }
+    },
+    () => (containerId ? liveBeaconMap[containerId] : undefined),
+    () => undefined,
+  )
+  return storeBeacon ?? fallback
+}
 
 function nowIsoShort(): string {
   return new Date().toISOString().replace('T', ' ').slice(0, 19)
@@ -57,15 +110,37 @@ function makeAudit(role: NetworkRole, action: string, details?: string): AuditEn
   }
 }
 
-export function buildDirectSeaLegs(origin: string, destination: string, stops: string[] = []): RouteLeg[] {
-  const points = [origin.trim() || 'Chennai / Ennore Port', ...stops.filter((s) => s.trim()), destination.trim() || 'Rotterdam Port']
-  return points.slice(0, -1).map((from, idx) => ({
-    id: `LEG-${idx + 1}`,
-    mode: 'sea',
-    from,
-    to: points[idx + 1],
-    label: stops.length === 0 ? 'Direct Port-to-Port Sea' : `Sea Segment ${idx + 1}`,
-  }))
+export function buildDirectSeaLegs(
+  origin: string,
+  destination: string,
+  stops: string[] = [],
+  existingLegs?: RouteLeg[],
+): RouteLeg[] {
+  const points = [
+    origin.trim() || 'Chennai / Ennore Port',
+    ...stops.map((s) => s.trim()).filter(Boolean),
+    destination.trim() || 'Rotterdam Port',
+  ]
+  return points.slice(0, -1).map((from, idx) => {
+    const to = points[idx + 1]
+    const matched = existingLegs?.find((l) => l.from === from && l.to === to)
+    const mode: TransportMode = matched?.mode || 'sea'
+    return {
+      id: `LEG-${idx + 1}`,
+      mode,
+      from,
+      to,
+      label:
+        matched?.label ||
+        (points.length === 2
+          ? 'Direct Port-to-Port Sea'
+          : mode === 'sea'
+            ? `Sea Segment ${idx + 1}`
+            : mode === 'land_rail'
+              ? 'Freight Rail Leg'
+              : 'Linehaul Truck Leg'),
+    }
+  })
 }
 
 export function toPlannerPackages(node: ContainerNode) {
@@ -94,7 +169,9 @@ export function toPlannerPackages(node: ContainerNode) {
 function isLegacyGeneratedNode(node: ContainerNode): boolean {
   return Boolean(
     Array.isArray(node.auditLog) &&
-      node.auditLog.some((entry) => typeof entry?.id === 'string' && entry.id.startsWith('AUD-DEMO-')),
+      node.auditLog.some(
+        (entry) => typeof entry?.id === 'string' && entry.id.startsWith('AUD-DEMO-'),
+      ),
   )
 }
 
@@ -110,6 +187,7 @@ function readInitialNetworkState(): PersistedNetworkState {
           cleanContainers.some((c) => c.id === parsed.activeContainerId)
             ? parsed.activeContainerId
             : cleanContainers[0]?.id || ''
+        hydrateLiveBeaconsFromContainers(cleanContainers)
         return {
           containers: cleanContainers,
           activeContainerId: activeId,
@@ -118,7 +196,7 @@ function readInitialNetworkState(): PersistedNetworkState {
       }
     }
   } catch {
-    // ignore corrupted local storage
+    // ignore corrupted localStorage safely
   }
   return {
     containers: [],
@@ -127,8 +205,27 @@ function readInitialNetworkState(): PersistedNetworkState {
   }
 }
 
+export function broadcastExternalQrScan(containerId: string, itemId: string, verified: boolean): void {
+  if (typeof BroadcastChannel === 'undefined') return
+  try {
+    const ch = new BroadcastChannel(CHANNEL_NAME)
+    ch.postMessage({
+      type: 'QR_SCAN_EVENT',
+      senderTabId: TAB_ID,
+      fromRemote: false,
+      containerId,
+      itemId,
+      verified,
+    } satisfies BroadcastMessagePayload)
+    ch.close()
+  } catch {
+    // ignore unsupported contexts
+  }
+}
+
 export function useContainerNetwork() {
   const [state, setState] = useState<PersistedNetworkState>(() => readInitialNetworkState())
+  const stateRef = useRef<PersistedNetworkState>(state)
   const [gpsError, setGpsError] = useState<string | null>(null)
   const [externalProviders, setExternalProviders] = useState(() =>
     getExternalTelemetryProviders(),
@@ -136,58 +233,143 @@ export function useContainerNetwork() {
   const simProgressRef = useRef<Record<string, number>>({})
   const channelRef = useRef<BroadcastChannel | null>(null)
 
-  const persistAndBroadcast = useCallback((next: PersistedNetworkState) => {
+  useEffect(() => {
+    stateRef.current = state
+  }, [state])
+
+  const writeStateToStorage = useCallback((next: PersistedNetworkState) => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+      const mergedContainers = next.containers.map((c) =>
+        liveBeaconMap[c.id] ? { ...c, location: liveBeaconMap[c.id] } : c,
+      )
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ ...next, containers: mergedContainers }),
+      )
     } catch {
       // ignore storage quota errors
     }
-    try {
-      channelRef.current?.postMessage({
-        type: 'NETWORK_SYNC',
-        senderTabId: TAB_ID,
-        state: next,
-      } satisfies BroadcastMessagePayload)
-    } catch {
-      // ignore closed channel
-    }
   }, [])
 
-  const updateNetworkState = useCallback(
-    (updater: (prev: PersistedNetworkState) => PersistedNetworkState) => {
-      setState((prev) => {
-        const next = updater(prev)
-        persistAndBroadcast(next)
-        return next
-      })
-    },
-    [persistAndBroadcast],
-  )
+  const commitNetworkState = useCallback(
+    (
+      updater: (prev: PersistedNetworkState) => PersistedNetworkState,
+      options?: { fromRemote?: boolean },
+    ) => {
+      const next = updater(stateRef.current)
+      stateRef.current = next
+      setState(next)
+      writeStateToStorage(next)
 
-  // Cross-tab BroadcastChannel + localStorage fallback listener
-  useEffect(() => {
-    if (typeof BroadcastChannel !== 'undefined') {
-      const ch = new BroadcastChannel(CHANNEL_NAME)
-      channelRef.current = ch
-      ch.onmessage = (event: MessageEvent<BroadcastMessagePayload>) => {
-        const msg = event.data
-        if (!msg || msg.senderTabId === TAB_ID) return
-        if (msg.type === 'NETWORK_SYNC' && msg.state) {
-          setState(msg.state)
-          try {
-            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(msg.state))
-          } catch {
-            // ignore
-          }
+      if (!options?.fromRemote) {
+        try {
+          channelRef.current?.postMessage({
+            type: 'NETWORK_SYNC',
+            senderTabId: TAB_ID,
+            fromRemote: false,
+            state: next,
+          } satisfies BroadcastMessagePayload)
+        } catch {
+          // ignore closed channel
         }
       }
-      return () => {
+      return next
+    },
+    [writeStateToStorage],
+  )
+
+  const publishLocationBeacon = useCallback(
+    (containerId: string, beacon: LocationBeacon, options?: { fromRemote?: boolean }) => {
+      setLiveBeaconInStore(containerId, beacon)
+      // Update storage snapshot silently without full React tree setState
+      try {
+        const snapshot: PersistedNetworkState = {
+          ...stateRef.current,
+          containers: stateRef.current.containers.map((c) =>
+            c.id === containerId ? { ...c, location: beacon } : c,
+          ),
+        }
+        stateRef.current = snapshot
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot))
+      } catch {
+        // ignore storage quota
+      }
+
+      if (!options?.fromRemote) {
+        try {
+          channelRef.current?.postMessage({
+            type: 'LOCATION_BEACON',
+            senderTabId: TAB_ID,
+            fromRemote: false,
+            containerId,
+            beacon,
+          } satisfies BroadcastMessagePayload)
+        } catch {
+          // ignore closed channel
+        }
+      }
+    },
+    [],
+  )
+
+  // Cross-tab BroadcastChannel + localStorage event fallback (loop-safe via senderTabId & fromRemote)
+  useEffect(() => {
+    const handleStorageFallback = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY || !e.newValue) return
+      try {
+        const parsed = JSON.parse(e.newValue) as PersistedNetworkState
+        if (!parsed || !Array.isArray(parsed.containers)) return
+        hydrateLiveBeaconsFromContainers(parsed.containers)
+        stateRef.current = parsed
+        setState(parsed)
+      } catch {
+        // ignore malformed external JSON
+      }
+    }
+    window.addEventListener('storage', handleStorageFallback)
+
+    let ch: BroadcastChannel | null = null
+    if (typeof BroadcastChannel !== 'undefined') {
+      ch = new BroadcastChannel(CHANNEL_NAME)
+      channelRef.current = ch
+      ch.onmessage = (event: MessageEvent<BroadcastMessagePayload>) => {
+        const rawMsg = event.data
+        if (!rawMsg || rawMsg.senderTabId === TAB_ID || rawMsg.fromRemote === true) {
+          return
+        }
+        const remoteMsg = { ...rawMsg, fromRemote: true as const }
+        if (remoteMsg.type === 'NETWORK_SYNC' && remoteMsg.state) {
+          hydrateLiveBeaconsFromContainers(remoteMsg.state.containers)
+          commitNetworkState(() => remoteMsg.state, { fromRemote: true })
+        } else if (remoteMsg.type === 'LOCATION_BEACON' && remoteMsg.beacon) {
+          publishLocationBeacon(remoteMsg.containerId, remoteMsg.beacon, { fromRemote: true })
+        } else if (remoteMsg.type === 'QR_SCAN_EVENT' && remoteMsg.verified) {
+          commitNetworkState(
+            (prev) => ({
+              ...prev,
+              containers: prev.containers.map((c) =>
+                c.id === remoteMsg.containerId && !c.qrVerifiedIds.includes(remoteMsg.itemId)
+                  ? {
+                      ...c,
+                      qrVerifiedIds: [...c.qrVerifiedIds, remoteMsg.itemId],
+                    }
+                  : c,
+              ),
+            }),
+            { fromRemote: true },
+          )
+        }
+      }
+    }
+
+    return () => {
+      window.removeEventListener('storage', handleStorageFallback)
+      if (ch) {
         ch.close()
         channelRef.current = null
       }
     }
-    return undefined
-  }, [])
+  }, [commitNetworkState, publishLocationBeacon])
 
   useEffect(() => {
     return subscribeTelemetryRegistry(() => {
@@ -205,26 +387,30 @@ export function useContainerNetwork() {
 
   const updateContainerLocation = useCallback(
     (containerId: string, beacon: LocationBeacon) => {
-      updateNetworkState((prev) => ({
-        ...prev,
-        containers: prev.containers.map((c) =>
-          c.id === containerId ? { ...c, location: beacon } : c,
-        ),
-      }))
+      publishLocationBeacon(containerId, beacon)
     },
-    [updateNetworkState],
+    [publishLocationBeacon],
   )
 
-  // Attach any registered external AIS / Truck GPS telemetry providers for active broadcasting containers
+  // Attach any registered external AIS / Truck GPS telemetry providers ONLY for containers with liveBroadcast=true
+  const liveContainerSignature = useMemo(
+    () =>
+      state.containers
+        .filter((c) => c.liveBroadcast)
+        .map((c) => c.id)
+        .join('|'),
+    [state.containers],
+  )
+
   useEffect(() => {
-    if (externalProviders.length === 0) return
+    if (externalProviders.length === 0 || !liveContainerSignature) return
+    const activeIds = liveContainerSignature.split('|').filter(Boolean)
     const unsubs: Array<() => void> = []
-    for (const c of state.containers) {
-      if (!c.liveBroadcast) continue
+    for (const cid of activeIds) {
       for (const provider of externalProviders) {
         unsubs.push(
-          provider.subscribe(c.id, (beacon) => {
-            updateContainerLocation(c.id, beacon)
+          provider.subscribe(cid, (beacon) => {
+            publishLocationBeacon(cid, beacon)
           }),
         )
       }
@@ -232,10 +418,10 @@ export function useContainerNetwork() {
     return () => {
       unsubs.forEach((u) => u())
     }
-  }, [externalProviders, state.containers, updateContainerLocation])
+  }, [externalProviders, liveContainerSignature, publishLocationBeacon])
 
-  // Simulated Voyage (2s interpolation) — runs ONLY for containers with liveBroadcast=true & mode='simulated'
-  const simulatedContainerIds = useMemo(
+  // Simulated Voyage (2s interpolation) — runs ONLY when liveBroadcast=true & mode='simulated'
+  const simulatedTargetsSignature = useMemo(
     () =>
       state.containers
         .filter((c) => c.liveBroadcast && (c.locationSourceMode || 'simulated') === 'simulated')
@@ -245,54 +431,43 @@ export function useContainerNetwork() {
   )
 
   useEffect(() => {
-    if (!simulatedContainerIds) return
+    if (!simulatedTargetsSignature) return
     const timer = window.setInterval(() => {
-      setState((prev) => {
-        let changed = false
-        const nextContainers = prev.containers.map((c) => {
-          if (!c.liveBroadcast || (c.locationSourceMode || 'simulated') !== 'simulated') {
-            return c
-          }
-          const leg = c.legs[c.activeLegIndex] || c.legs[0]
-          if (!leg) return c
-          const start = resolveLocationCoord(leg.from)
-          const end = resolveLocationCoord(leg.to)
-          const prevT = simProgressRef.current[c.id] ?? 0.15
-          const nextT = prevT >= 0.96 ? 0.08 : Number((prevT + 0.06).toFixed(3))
-          simProgressRef.current[c.id] = nextT
+      for (const c of stateRef.current.containers) {
+        if (!c.liveBroadcast || (c.locationSourceMode || 'simulated') !== 'simulated') {
+          continue
+        }
+        const leg = c.legs[c.activeLegIndex] || c.legs[0]
+        if (!leg) continue
+        const start = resolveLocationCoord(leg.from)
+        const end = resolveLocationCoord(leg.to)
+        const prevT = simProgressRef.current[c.id] ?? 0.15
+        const nextT = prevT >= 0.96 ? 0.08 : Number((prevT + 0.06).toFixed(3))
+        simProgressRef.current[c.id] = nextT
 
-          const arcLift = leg.mode === 'sea' ? Math.sin(nextT * Math.PI) * 1.35 : 0
-          const lat = Number((start.lat + (end.lat - start.lat) * nextT - arcLift).toFixed(4))
-          const lng = Number((start.lng + (end.lng - start.lng) * nextT).toFixed(4))
-          const heading = computeBearingDeg(start.lat, start.lng, end.lat, end.lng)
-          const speed =
-            leg.mode === 'sea' ? 19.4 : leg.mode === 'land_rail' ? 68.0 : 58.5
+        const arcLift = leg.mode === 'sea' ? Math.sin(nextT * Math.PI) * 1.35 : 0
+        const lat = Number((start.lat + (end.lat - start.lat) * nextT - arcLift).toFixed(4))
+        const lng = Number((start.lng + (end.lng - start.lng) * nextT).toFixed(4))
+        const heading = computeBearingDeg(start.lat, start.lng, end.lat, end.lng)
+        const speed =
+          leg.mode === 'sea' ? 19.4 : leg.mode === 'land_rail' ? 68.0 : 58.5
 
-          changed = true
-          return {
-            ...c,
-            location: {
-              lat,
-              lng,
-              mode: leg.mode,
-              source: 'simulated' as const,
-              heading,
-              speedKnotsOrKmh: speed,
-              updatedAt: nowIsoShort(),
-              label: `${leg.from} → ${leg.to} (${Math.round(nextT * 100)}%)`,
-            },
-          }
+        publishLocationBeacon(c.id, {
+          lat,
+          lng,
+          mode: leg.mode,
+          source: 'simulated',
+          heading,
+          speedKnotsOrKmh: speed,
+          updatedAt: nowIsoShort(),
+          label: `${leg.from} → ${leg.to} (${Math.round(nextT * 100)}%)`,
         })
-        if (!changed) return prev
-        const next = { ...prev, containers: nextContainers }
-        persistAndBroadcast(next)
-        return next
-      })
+      }
     }, 2000)
     return () => window.clearInterval(timer)
-  }, [simulatedContainerIds, persistAndBroadcast])
+  }, [simulatedTargetsSignature, publishLocationBeacon])
 
-  // Browser GPS watcher — runs ONLY for containers with liveBroadcast=true & mode='browser_gps'
+  // Browser GPS watcher — runs ONLY when liveBroadcast=true & mode='browser_gps'
   const browserGpsTargetId = useMemo(
     () =>
       state.containers.find(
@@ -308,10 +483,10 @@ export function useContainerNetwork() {
     }
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
-        const container = state.containers.find((c) => c.id === browserGpsTargetId)
+        const container = stateRef.current.containers.find((c) => c.id === browserGpsTargetId)
         const legMode: TransportMode =
           container?.legs[container.activeLegIndex]?.mode || 'sea'
-        updateContainerLocation(browserGpsTargetId, {
+        publishLocationBeacon(browserGpsTargetId, {
           lat: Number(pos.coords.latitude.toFixed(5)),
           lng: Number(pos.coords.longitude.toFixed(5)),
           mode: legMode,
@@ -341,20 +516,20 @@ export function useContainerNetwork() {
     return () => {
       navigator.geolocation.clearWatch(watchId)
     }
-  }, [browserGpsTargetId, updateContainerLocation]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [browserGpsTargetId, publishLocationBeacon])
 
   const setActiveContainerId = useCallback(
     (containerId: string) => {
-      updateNetworkState((prev) => ({ ...prev, activeContainerId: containerId }))
+      commitNetworkState((prev) => ({ ...prev, activeContainerId: containerId }))
     },
-    [updateNetworkState],
+    [commitNetworkState],
   )
 
   const setActiveRole = useCallback(
     (role: NetworkRole) => {
-      updateNetworkState((prev) => ({ ...prev, activeRole: role }))
+      commitNetworkState((prev) => ({ ...prev, activeRole: role }))
     },
-    [updateNetworkState],
+    [commitNetworkState],
   )
 
   const addContainer = useCallback(
@@ -384,25 +559,52 @@ export function useContainerNetwork() {
         locationSourceMode: 'simulated',
         auditLog: [
           makeAudit(
-            state.activeRole,
+            stateRef.current.activeRole,
             'Created Direct Port-to-Port Sea Container',
             `${input.origin || 'Ennore'} → ${input.destination || 'Rotterdam'} (${input.containerType})`,
           ),
         ],
       }
-      updateNetworkState((prev) => ({
+      commitNetworkState((prev) => ({
         ...prev,
         containers: [...prev.containers, newNode],
         activeContainerId: id,
       }))
       return newNode
     },
-    [state.activeRole, updateNetworkState],
+    [commitNetworkState],
+  )
+
+  const recordSealedBlock = useCallback(
+    (containerId: string, attemptedAction: string): ActionOutcome => {
+      const msg = `Sealed container (${containerId}) blocks ${attemptedAction}. Unlock seal first.`
+      commitNetworkState((prev) => ({
+        ...prev,
+        containers: prev.containers.map((c) =>
+          c.id === containerId
+            ? {
+                ...c,
+                tamperWarning: `${msg} (${nowIsoShort()})`,
+                auditLog: [
+                  makeAudit(prev.activeRole, `Blocked ${attemptedAction} (Sealed)`, `Seal: ${c.sealId || 'LOCKED'}`),
+                  ...c.auditLog,
+                ],
+              }
+            : c,
+        ),
+      }))
+      return { ok: false, error: msg }
+    },
+    [commitNetworkState],
   )
 
   const switchToLandLeg = useCallback(
-    (containerId: string, landMode: 'land_truck' | 'land_rail', hubName?: string) => {
-      updateNetworkState((prev) => ({
+    (containerId: string, landMode: 'land_truck' | 'land_rail', hubName?: string): ActionOutcome => {
+      const target = stateRef.current.containers.find((c) => c.id === containerId)
+      if (!target) return { ok: false, error: 'Container not found.' }
+      if (target.isSealed) return recordSealedBlock(containerId, 'route leg switch')
+
+      commitNetworkState((prev) => ({
         ...prev,
         containers: prev.containers.map((c) => {
           if (c.id !== containerId) return c
@@ -410,6 +612,7 @@ export function useContainerNetwork() {
           const cleanHub = hubName?.trim()
           let nextLegs: RouteLeg[]
           let nextStops = [...(c.stops || [])]
+          let nextActiveIdx = c.activeLegIndex
           if (cleanHub) {
             const originEnd = lastLeg ? lastLeg.to : c.destination
             nextStops = [...nextStops, originEnd]
@@ -423,6 +626,7 @@ export function useContainerNetwork() {
                 label: landMode === 'land_rail' ? 'Freight Rail Leg' : 'Linehaul Truck Leg',
               },
             ]
+            nextActiveIdx = nextLegs.length - 1
           } else {
             nextLegs = c.legs.map((leg, idx) =>
               idx === c.activeLegIndex
@@ -436,12 +640,11 @@ export function useContainerNetwork() {
           }
           return {
             ...c,
+            status: c.status === 'planning' ? 'in_transit' : c.status,
             stops: nextStops,
             destination: nextLegs[nextLegs.length - 1]?.to || c.destination,
             legs: nextLegs,
-            tamperWarning: c.isSealed
-              ? 'Route legs modified while digital seal is locked. Re-verify seal before departure.'
-              : c.tamperWarning,
+            activeLegIndex: Math.max(0, Math.min(nextLegs.length - 1, nextActiveIdx)),
             auditLog: [
               makeAudit(
                 prev.activeRole,
@@ -453,15 +656,20 @@ export function useContainerNetwork() {
           }
         }),
       }))
+      return { ok: true }
     },
-    [updateNetworkState],
+    [commitNetworkState, recordSealedBlock],
   )
 
   const addStopToContainer = useCallback(
-    (containerId: string, stopCity: string, mode: TransportMode = 'sea') => {
+    (containerId: string, stopCity: string, mode: TransportMode = 'sea'): ActionOutcome => {
       const cleanStop = stopCity.trim()
-      if (!cleanStop) return
-      updateNetworkState((prev) => ({
+      if (!cleanStop) return { ok: false, error: 'Enter an intermediate stop name.' }
+      const target = stateRef.current.containers.find((c) => c.id === containerId)
+      if (!target) return { ok: false, error: 'Container not found.' }
+      if (target.isSealed) return recordSealedBlock(containerId, 'adding stop')
+
+      commitNetworkState((prev) => ({
         ...prev,
         containers: prev.containers.map((c) => {
           if (c.id !== containerId) return c
@@ -497,6 +705,7 @@ export function useContainerNetwork() {
             ...c,
             stops: nextStops,
             legs: nextLegs,
+            activeLegIndex: Math.min(c.activeLegIndex, nextLegs.length - 1),
             auditLog: [
               makeAudit(prev.activeRole, 'Added Intermediate Stop', `${cleanStop} (${mode})`),
               ...c.auditLog,
@@ -504,13 +713,46 @@ export function useContainerNetwork() {
           }
         }),
       }))
+      return { ok: true }
     },
-    [updateNetworkState],
+    [commitNetworkState, recordSealedBlock],
+  )
+
+  const removeStopFromContainer = useCallback(
+    (containerId: string, stopIndex: number): ActionOutcome => {
+      const target = stateRef.current.containers.find((c) => c.id === containerId)
+      if (!target) return { ok: false, error: 'Container not found.' }
+      if (target.isSealed) return recordSealedBlock(containerId, 'removing stop')
+
+      commitNetworkState((prev) => ({
+        ...prev,
+        containers: prev.containers.map((c) => {
+          if (c.id !== containerId) return c
+          const currentStops = c.stops || []
+          if (stopIndex < 0 || stopIndex >= currentStops.length) return c
+          const removedName = currentStops[stopIndex]
+          const nextStops = currentStops.filter((_, idx) => idx !== stopIndex)
+          const nextLegs = buildDirectSeaLegs(c.origin, c.destination, nextStops, c.legs)
+          return {
+            ...c,
+            stops: nextStops,
+            legs: nextLegs,
+            activeLegIndex: Math.max(0, Math.min(c.activeLegIndex, nextLegs.length - 1)),
+            auditLog: [
+              makeAudit(prev.activeRole, 'Removed Intermediate Stop', removedName),
+              ...c.auditLog,
+            ],
+          }
+        }),
+      }))
+      return { ok: true }
+    },
+    [commitNetworkState, recordSealedBlock],
   )
 
   const setActiveLeg = useCallback(
     (containerId: string, legIndex: number) => {
-      updateNetworkState((prev) => ({
+      commitNetworkState((prev) => ({
         ...prev,
         containers: prev.containers.map((c) =>
           c.id === containerId
@@ -526,13 +768,13 @@ export function useContainerNetwork() {
         ),
       }))
     },
-    [updateNetworkState],
+    [commitNetworkState],
   )
 
   const toggleLiveBroadcast = useCallback(
     (containerId: string, enabled?: boolean) => {
       setGpsError(null)
-      updateNetworkState((prev) => ({
+      commitNetworkState((prev) => ({
         ...prev,
         containers: prev.containers.map((c) => {
           if (c.id !== containerId) return c
@@ -543,7 +785,9 @@ export function useContainerNetwork() {
             auditLog: [
               makeAudit(
                 prev.activeRole,
-                nextVal ? 'Enabled Optional Live Location Broadcast' : 'Stopped Live Location Broadcast',
+                nextVal
+                  ? 'Enabled Optional Live Location Broadcast'
+                  : 'Stopped Live Location Broadcast',
                 `Source: ${c.locationSourceMode || 'simulated'}`,
               ),
               ...c.auditLog,
@@ -552,7 +796,7 @@ export function useContainerNetwork() {
         }),
       }))
     },
-    [updateNetworkState],
+    [commitNetworkState],
   )
 
   const setBroadcastMode = useCallback(
@@ -562,19 +806,19 @@ export function useContainerNetwork() {
       } else {
         setGpsError(null)
       }
-      updateNetworkState((prev) => ({
+      commitNetworkState((prev) => ({
         ...prev,
         containers: prev.containers.map((c) =>
           c.id === containerId ? { ...c, locationSourceMode: mode } : c,
         ),
       }))
     },
-    [updateNetworkState],
+    [commitNetworkState],
   )
 
   const toggleContainerSeal = useCallback(
     (containerId: string) => {
-      updateNetworkState((prev) => ({
+      commitNetworkState((prev) => ({
         ...prev,
         containers: prev.containers.map((c) => {
           if (c.id !== containerId) return c
@@ -602,16 +846,16 @@ export function useContainerNetwork() {
         }),
       }))
     },
-    [updateNetworkState],
+    [commitNetworkState],
   )
 
   const transferBoxBetweenContainers = useCallback(
-    (fromId: string, toId: string, itemId: string): { ok: boolean; error?: string } => {
+    (fromId: string, toId: string, itemId: string): ActionOutcome => {
       if (fromId === toId) {
         return { ok: false, error: 'Source and destination containers must be different.' }
       }
-      const fromContainer = state.containers.find((c) => c.id === fromId)
-      const toContainer = state.containers.find((c) => c.id === toId)
+      const fromContainer = stateRef.current.containers.find((c) => c.id === fromId)
+      const toContainer = stateRef.current.containers.find((c) => c.id === toId)
       if (!fromContainer || !toContainer) {
         return { ok: false, error: 'Container not found.' }
       }
@@ -620,10 +864,8 @@ export function useContainerNetwork() {
         return { ok: false, error: 'Box not found in source container.' }
       }
       if (fromContainer.isSealed || toContainer.isSealed) {
-        return {
-          ok: false,
-          error: 'Unlock sealed container(s) before transferring boxes to maintain tamper integrity.',
-        }
+        const sealedTarget = fromContainer.isSealed ? fromContainer : toContainer
+        return recordSealedBlock(sealedTarget.id, `box transfer (${itemId})`)
       }
 
       const targetSpec = CONTAINER_TYPE_SPECS[toContainer.containerType]
@@ -638,7 +880,7 @@ export function useContainerNetwork() {
         }
       }
 
-      updateNetworkState((prev) => ({
+      commitNetworkState((prev) => ({
         ...prev,
         containers: prev.containers.map((c) => {
           if (c.id === fromId) {
@@ -679,13 +921,13 @@ export function useContainerNetwork() {
       }))
       return { ok: true }
     },
-    [state.containers, updateNetworkState],
+    [commitNetworkState, recordSealedBlock],
   )
 
   const flagContainerIssue = useCallback(
     (containerId: string, itemId: string, reason: string) => {
       const cleanReason = reason.trim() || 'Physical damage / orientation check required'
-      updateNetworkState((prev) => ({
+      commitNetworkState((prev) => ({
         ...prev,
         containers: prev.containers.map((c) => {
           if (c.id !== containerId) return c
@@ -704,12 +946,15 @@ export function useContainerNetwork() {
         }),
       }))
     },
-    [updateNetworkState],
+    [commitNetworkState],
   )
 
   const verifyNetworkQr = useCallback(
-    (containerId: string, tokenOrId: string): { ok: boolean; tone: 'valid' | 'warning' | 'invalid'; message: string } => {
-      const container = state.containers.find((c) => c.id === containerId)
+    (
+      containerId: string,
+      tokenOrId: string,
+    ): { ok: boolean; tone: 'valid' | 'warning' | 'invalid'; message: string } => {
+      const container = stateRef.current.containers.find((c) => c.id === containerId)
       if (!container) {
         playQrBeep('invalid')
         return { ok: false, tone: 'invalid', message: 'Container not found.' }
@@ -720,7 +965,7 @@ export function useContainerNetwork() {
       )
       if (!matched) {
         playQrBeep('invalid')
-        updateNetworkState((prev) => ({
+        commitNetworkState((prev) => ({
           ...prev,
           containers: prev.containers.map((c) =>
             c.id === containerId
@@ -730,14 +975,22 @@ export function useContainerNetwork() {
                     new Set([`Unrecognized QR scan: ${tokenOrId.trim()}`, ...c.flaggedIssues]),
                   ),
                   auditLog: [
-                    makeAudit(prev.activeRole, 'QR Verification Rejected', `Token "${tokenOrId.trim()}" not manifested`),
+                    makeAudit(
+                      prev.activeRole,
+                      'QR Verification Rejected',
+                      `Token "${tokenOrId.trim()}" not manifested`,
+                    ),
                     ...c.auditLog,
                   ],
                 }
               : c,
           ),
         }))
-        return { ok: false, tone: 'invalid', message: `Token "${tokenOrId.trim()}" does not belong to ${container.id}.` }
+        return {
+          ok: false,
+          tone: 'invalid',
+          message: `Token "${tokenOrId.trim()}" does not belong to ${container.id}.`,
+        }
       }
 
       if (container.qrVerifiedIds.includes(matched.id)) {
@@ -750,7 +1003,7 @@ export function useContainerNetwork() {
       }
 
       playQrBeep('valid')
-      updateNetworkState((prev) => ({
+      commitNetworkState((prev) => ({
         ...prev,
         containers: prev.containers.map((c) =>
           c.id === containerId
@@ -758,7 +1011,11 @@ export function useContainerNetwork() {
                 ...c,
                 qrVerifiedIds: [...c.qrVerifiedIds, matched.id],
                 auditLog: [
-                  makeAudit(prev.activeRole, 'Verified Network QR', `${matched.id} · ${matched.description}`),
+                  makeAudit(
+                    prev.activeRole,
+                    'Verified Network QR',
+                    `${matched.id} · ${matched.description}`,
+                  ),
                   ...c.auditLog,
                 ],
               }
@@ -771,7 +1028,7 @@ export function useContainerNetwork() {
         message: `Verified ${matched.id} · ${matched.description}`,
       }
     },
-    [state.containers, updateNetworkState],
+    [commitNetworkState],
   )
 
   const addItemToContainer = useCallback(
@@ -788,8 +1045,12 @@ export function useContainerNetwork() {
         keepUpright: boolean
         stackable: boolean
       },
-    ) => {
-      updateNetworkState((prev) => ({
+    ): ActionOutcome => {
+      const target = stateRef.current.containers.find((c) => c.id === containerId)
+      if (!target) return { ok: false, error: 'Container not found.' }
+      if (target.isSealed) return recordSealedBlock(containerId, 'adding cargo box')
+
+      commitNetworkState((prev) => ({
         ...prev,
         containers: prev.containers.map((c) => {
           if (c.id !== containerId) return c
@@ -814,9 +1075,6 @@ export function useContainerNetwork() {
           return {
             ...c,
             items: [...c.items, newItem],
-            tamperWarning: c.isSealed
-              ? `Cargo added (${itemId}) while seal ${c.sealId || ''} was locked.`
-              : c.tamperWarning,
             auditLog: [
               makeAudit(
                 prev.activeRole,
@@ -828,8 +1086,9 @@ export function useContainerNetwork() {
           }
         }),
       }))
+      return { ok: true }
     },
-    [updateNetworkState],
+    [commitNetworkState, recordSealedBlock],
   )
 
   const syncShipmentToNetwork = useCallback(
@@ -849,7 +1108,9 @@ export function useContainerNetwork() {
         .map((s) => s.city.trim())
         .filter(Boolean)
       const destPort =
-        orderedStops[orderedStops.length - 1] || shipment.stops[shipment.stops.length - 1] || 'Destination Port'
+        orderedStops[orderedStops.length - 1] ||
+        shipment.stops[shipment.stops.length - 1] ||
+        'Destination Port'
       const intermediateStops =
         orderedStops.length > 1 ? orderedStops.slice(0, -1) : []
       const mappedSize: ContainerSizeType =
@@ -901,7 +1162,7 @@ export function useContainerNetwork() {
             })),
             auditLog: [
               makeAudit(
-                state.activeRole,
+                stateRef.current.activeRole,
                 'Synced Live Shipment to Intermodal Fleet',
                 `${shipment.id} Container ${idx} (${boxGroup.length} real packages)`,
               ),
@@ -910,7 +1171,7 @@ export function useContainerNetwork() {
         },
       )
 
-      updateNetworkState((prev) => {
+      commitNetworkState((prev) => {
         const nonMatching = prev.containers.filter(
           (c) => !c.id.startsWith(`${shipment.id}-C`),
         )
@@ -923,7 +1184,7 @@ export function useContainerNetwork() {
       })
       return syncedNodes.length
     },
-    [state.activeRole, updateNetworkState],
+    [commitNetworkState],
   )
 
   return {
@@ -939,6 +1200,7 @@ export function useContainerNetwork() {
     addItemToContainer,
     switchToLandLeg,
     addStopToContainer,
+    removeStopFromContainer,
     setActiveLeg,
     toggleLiveBroadcast,
     setBroadcastMode,

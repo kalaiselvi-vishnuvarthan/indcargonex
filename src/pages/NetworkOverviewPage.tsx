@@ -15,9 +15,15 @@ import {
   Ship,
   TrainFront,
   Truck,
+  Unlock,
+  X,
 } from 'lucide-react'
 import { RouteSchematicSvg } from '../components/network/RouteSchematicSvg'
-import { toPlannerPackages } from '../hooks/useContainerNetwork'
+import {
+  type ActionOutcome,
+  toPlannerPackages,
+  useLiveContainerBeacon,
+} from '../hooks/useContainerNetwork'
 import type { ExternalTelemetryProvider } from '../services/telemetryRegistry'
 import {
   CONTAINER_TYPE_SPECS,
@@ -34,6 +40,32 @@ const LazyContainer3DViewer = React.lazy(() =>
     default: m.Container3DViewer,
   })),
 )
+
+const LiveBeaconReadout: React.FC<{ container: ContainerNode }> = ({ container }) => {
+  const beacon = useLiveContainerBeacon(container.id, container.location)
+  if (!beacon) {
+    return (
+      <div className="rounded border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 font-mono text-[11px] text-[#64748B]">
+        Awaiting first location telemetry sample...
+      </div>
+    )
+  }
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 font-mono text-[11px] text-[#0F172A] tabular-nums">
+      <span className="inline-flex items-center gap-1.5">
+        <Compass className="h-3.5 w-3.5 text-[#0891B2]" strokeWidth={1.75} />
+        {beacon.lat.toFixed(4)}, {beacon.lng.toFixed(4)}
+      </span>
+      <span className="text-[#475569]">
+        {beacon.speedKnotsOrKmh !== undefined
+          ? `${beacon.speedKnotsOrKmh} ${beacon.mode === 'sea' ? 'kn' : 'km/h'}`
+          : 'Stationary'}
+        {beacon.heading !== undefined ? ` · HDG ${beacon.heading}°` : ''}
+      </span>
+      <span className="text-[#64748B]">{beacon.label}</span>
+    </div>
+  )
+}
 
 interface NetworkOverviewPageProps {
   containers: ContainerNode[]
@@ -62,13 +94,14 @@ interface NetworkOverviewPageProps {
       keepUpright: boolean
       stackable: boolean
     },
-  ) => void
+  ) => ActionOutcome
   onSwitchToLandLeg: (
     containerId: string,
     mode: 'land_truck' | 'land_rail',
     hubName?: string,
-  ) => void
-  onAddStop: (containerId: string, stopCity: string, mode: TransportMode) => void
+  ) => ActionOutcome
+  onAddStop: (containerId: string, stopCity: string, mode: TransportMode) => ActionOutcome
+  onRemoveStop: (containerId: string, stopIndex: number) => ActionOutcome
   onSetActiveLeg: (containerId: string, legIndex: number) => void
   onToggleLiveBroadcast: (containerId: string, enabled?: boolean) => void
   onSetBroadcastMode: (
@@ -76,6 +109,7 @@ interface NetworkOverviewPageProps {
     mode: 'simulated' | 'browser_gps' | 'manual',
   ) => void
   onUpdateManualLocation: (containerId: string, beacon: LocationBeacon) => void
+  onToggleSeal: (containerId: string) => void
   onFlagIssue: (containerId: string, itemId: string, reason: string) => void
   onVerifyNetworkQr: (
     containerId: string,
@@ -97,10 +131,12 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
   onAddItemToContainer,
   onSwitchToLandLeg,
   onAddStop,
+  onRemoveStop,
   onSetActiveLeg,
   onToggleLiveBroadcast,
   onSetBroadcastMode,
   onUpdateManualLocation,
+  onToggleSeal,
   onFlagIssue,
   onVerifyNetworkQr,
   onSyncActiveShipment,
@@ -112,6 +148,8 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
   const [manualLat, setManualLat] = useState('13.0827')
   const [manualLng, setManualLng] = useState('80.2707')
   const [manualSpeed, setManualSpeed] = useState('18.5')
+  const [manualError, setManualError] = useState<string | null>(null)
+  const [networkActionError, setNetworkActionError] = useState<string | null>(null)
   const [quickQrInput, setQuickQrInput] = useState('')
   const [quickQrFeedback, setQuickQrFeedback] = useState<{
     tone: 'valid' | 'warning' | 'invalid'
@@ -305,19 +343,45 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
                     : 'Direct Port-to-Port Sea corridor (stops: [])'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={onOpenCrossDock}
-                className="rounded-md border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
-              >
-                Cross-Dock &amp; Seal →
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNetworkActionError(null)
+                    onToggleSeal(activeContainer.id)
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-semibold ${
+                    activeContainer.isSealed
+                      ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
+                      : 'border-[#CBD5E1] bg-[#F8FAFC] text-[#0F172A] hover:bg-[#F1F5F9]'
+                  }`}
+                >
+                  {activeContainer.isSealed ? (
+                    <>
+                      <Unlock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      Sealed · Unlock
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      Lock &amp; Seal
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenCrossDock}
+                  className="rounded-md border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+                >
+                  Cross-Dock &amp; Seal →
+                </button>
+              </div>
             </div>
 
-            {activeContainer.tamperWarning && (
+            {(networkActionError || activeContainer.tamperWarning) && (
               <div className="flex items-center gap-2 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
                 <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                <span>{activeContainer.tamperWarning}</span>
+                <span>{networkActionError || activeContainer.tamperWarning}</span>
               </div>
             )}
 
@@ -332,18 +396,20 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() =>
-                      onSwitchToLandLeg(activeContainer.id, 'land_truck', landHubName)
-                    }
+                    onClick={() => {
+                      const res = onSwitchToLandLeg(activeContainer.id, 'land_truck', landHubName)
+                      setNetworkActionError(res.ok ? null : res.error || null)
+                    }}
                     className="inline-flex items-center gap-1 rounded border border-[#FDE68A] bg-[#FFFBEB] px-2 py-1 text-[11px] font-semibold text-[#B45309] hover:bg-[#FEF3C7]"
                   >
-                    <Truck className="h-3 w-3" strokeWidth={1.75} />+ Switch to Truck Leg
+                    <Truck className="h-3 w-3" strokeWidth={1.75} />+ Switch to Land Leg (Truck)
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      onSwitchToLandLeg(activeContainer.id, 'land_rail', landHubName)
-                    }
+                    onClick={() => {
+                      const res = onSwitchToLandLeg(activeContainer.id, 'land_rail', landHubName)
+                      setNetworkActionError(res.ok ? null : res.error || null)
+                    }}
                     className="inline-flex items-center gap-1 rounded border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-1 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
                   >
                     <TrainFront className="h-3 w-3" strokeWidth={1.75} />+ Switch to Rail Leg
@@ -389,7 +455,34 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
                 })}
               </div>
 
-              {/* Optional Add Stop + Land Hub Extension */}
+              {/* Optional Add Stop + Removable Stop Pills */}
+              {activeContainer.stops && activeContainer.stops.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[10px] font-semibold text-[#64748B]">
+                    Intermediate Stops:
+                  </span>
+                  {activeContainer.stops.map((stopName, sIdx) => (
+                    <span
+                      key={`${stopName}-${sIdx}`}
+                      className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-medium text-[#0F172A]"
+                    >
+                      {stopName}
+                      <button
+                        type="button"
+                        aria-label={`Remove stop ${stopName}`}
+                        onClick={() => {
+                          const res = onRemoveStop(activeContainer.id, sIdx)
+                          setNetworkActionError(res.ok ? null : res.error || null)
+                        }}
+                        className="rounded p-0.5 text-[#64748B] hover:bg-[#E2E8F0] hover:text-[#B91C1C]"
+                      >
+                        <X className="h-2.5 w-2.5" strokeWidth={2} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <input
                   type="text"
@@ -414,9 +507,12 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
                   type="button"
                   disabled={!newStopCity.trim()}
                   onClick={() => {
-                    onAddStop(activeContainer.id, newStopCity, newStopMode)
-                    setNewStopCity('')
-                    setLandHubName('')
+                    const res = onAddStop(activeContainer.id, newStopCity, newStopMode)
+                    setNetworkActionError(res.ok ? null : res.error || null)
+                    if (res.ok) {
+                      setNewStopCity('')
+                      setLandHubName('')
+                    }
                   }}
                   className="h-8 rounded-md bg-[#0F172A] px-3 text-xs font-semibold text-white hover:bg-[#1E293B] disabled:opacity-45"
                 >
@@ -532,83 +628,99 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
                   <form
                     onSubmit={(e) => {
                       e.preventDefault()
+                      const lat = Number(manualLat)
+                      const lng = Number(manualLng)
+                      const spd = Number(manualSpeed)
+                      if (
+                        !Number.isFinite(lat) ||
+                        lat < -90 ||
+                        lat > 90 ||
+                        !Number.isFinite(lng) ||
+                        lng < -180 ||
+                        lng > 180 ||
+                        !Number.isFinite(spd) ||
+                        spd < 0
+                      ) {
+                        setManualError(
+                          'Enter valid coordinates (Lat -90..90, Lng -180..180) and non-negative speed.',
+                        )
+                        return
+                      }
+                      setManualError(null)
                       onUpdateManualLocation(activeContainer.id, {
-                        lat: Number(manualLat) || 13.0827,
-                        lng: Number(manualLng) || 80.2707,
+                        lat: Number(lat.toFixed(5)),
+                        lng: Number(lng.toFixed(5)),
                         mode:
                           activeContainer.legs[activeContainer.activeLegIndex]?.mode || 'sea',
                         source: 'manual',
-                        speedKnotsOrKmh: Number(manualSpeed) || 0,
+                        speedKnotsOrKmh: Number(spd.toFixed(1)),
                         updatedAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
                         label: 'Manual Telemetry Entry',
                       })
                     }}
-                    className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:items-end"
+                    className="space-y-2"
                   >
-                    <div>
-                      <label className="mb-1 block text-[10px] font-semibold text-[#64748B]">
-                        Lat
-                      </label>
-                      <input
-                        type="number"
-                        step="0.0001"
-                        value={manualLat}
-                        onChange={(e) => setManualLat(e.target.value)}
-                        className="h-8 w-full rounded border border-[#CBD5E1] px-2 font-mono text-xs"
-                      />
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:items-end">
+                      <div>
+                        <label className="mb-1 block text-[10px] font-semibold text-[#64748B]">
+                          Lat (-90..90)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.0001"
+                          min={-90}
+                          max={90}
+                          required
+                          value={manualLat}
+                          onChange={(e) => setManualLat(e.target.value)}
+                          className="h-8 w-full rounded border border-[#CBD5E1] px-2 font-mono text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10px] font-semibold text-[#64748B]">
+                          Lng (-180..180)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.0001"
+                          min={-180}
+                          max={180}
+                          required
+                          value={manualLng}
+                          onChange={(e) => setManualLng(e.target.value)}
+                          className="h-8 w-full rounded border border-[#CBD5E1] px-2 font-mono text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10px] font-semibold text-[#64748B]">
+                          Speed (kn / kmh)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min={0}
+                          required
+                          value={manualSpeed}
+                          onChange={(e) => setManualSpeed(e.target.value)}
+                          className="h-8 w-full rounded border border-[#CBD5E1] px-2 font-mono text-xs"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="h-8 rounded bg-[#0F172A] px-3 text-xs font-semibold text-white hover:bg-[#1E293B]"
+                      >
+                        Set Beacon
+                      </button>
                     </div>
-                    <div>
-                      <label className="mb-1 block text-[10px] font-semibold text-[#64748B]">
-                        Lng
-                      </label>
-                      <input
-                        type="number"
-                        step="0.0001"
-                        value={manualLng}
-                        onChange={(e) => setManualLng(e.target.value)}
-                        className="h-8 w-full rounded border border-[#CBD5E1] px-2 font-mono text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[10px] font-semibold text-[#64748B]">
-                        Speed (kn / kmh)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.5"
-                        value={manualSpeed}
-                        onChange={(e) => setManualSpeed(e.target.value)}
-                        className="h-8 w-full rounded border border-[#CBD5E1] px-2 font-mono text-xs"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      className="h-8 rounded bg-[#0F172A] px-3 text-xs font-semibold text-white hover:bg-[#1E293B]"
-                    >
-                      Set Beacon
-                    </button>
+                    {manualError && (
+                      <div className="rounded border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1 text-[11px] text-[#B91C1C]">
+                        {manualError}
+                      </div>
+                    )}
                   </form>
                 )}
 
-                {activeContainer.location && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 font-mono text-[11px] text-[#0F172A] tabular-nums">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Compass className="h-3.5 w-3.5 text-[#0891B2]" strokeWidth={1.75} />
-                      {activeContainer.location.lat.toFixed(4)}, {activeContainer.location.lng.toFixed(4)}
-                    </span>
-                    <span className="text-[#475569]">
-                      {activeContainer.location.speedKnotsOrKmh !== undefined
-                        ? `${activeContainer.location.speedKnotsOrKmh} ${
-                            activeContainer.location.mode === 'sea' ? 'kn' : 'km/h'
-                          }`
-                        : 'Stationary'}
-                      {activeContainer.location.heading !== undefined
-                        ? ` · HDG ${activeContainer.location.heading}°`
-                        : ''}
-                    </span>
-                    <span className="text-[#64748B]">{activeContainer.location.label}</span>
-                  </div>
-                )}
+                <LiveBeaconReadout container={activeContainer} />
 
                 <div className="text-[10px] text-[#64748B]">
                   External Telemetry Providers Attached:{' '}
@@ -670,7 +782,7 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
             onSubmit={(e) => {
               e.preventDefault()
               if (!boxDesc.trim()) return
-              onAddItemToContainer(activeContainer.id, {
+              const res = onAddItemToContainer(activeContainer.id, {
                 description: boxDesc.trim(),
                 lengthCm: Number(boxL) || 100,
                 widthCm: Number(boxW) || 80,
@@ -681,7 +793,8 @@ export const NetworkOverviewPage: React.FC<NetworkOverviewPageProps> = ({
                 keepUpright: true,
                 stackable: !boxFragile,
               })
-              setBoxDesc('')
+              setNetworkActionError(res.ok ? null : res.error || null)
+              if (res.ok) setBoxDesc('')
             }}
             className="space-y-2 rounded-lg border border-[#E2E8F0] bg-white p-4"
           >

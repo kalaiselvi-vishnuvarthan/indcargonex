@@ -12,7 +12,9 @@ import {
   Unlock,
 } from 'lucide-react'
 import { StopBadge } from '../components/ui/Badges'
-import type { ContainerNode, NetworkRole } from '../types/network'
+import { toPlannerPackages } from '../hooks/useContainerNetwork'
+import { CONTAINER_TYPE_SPECS, type ContainerNode, type NetworkRole } from '../types/network'
+import { computeLoadPlan } from '../utils/loadPlanner'
 
 interface CrossDockingPageProps {
   containers: ContainerNode[]
@@ -203,6 +205,20 @@ export const CrossDockingPage: React.FC<CrossDockingPageProps> = ({
                     </button>
                   )}
                 </div>
+
+                {node && (() => {
+                  const plan = computeLoadPlan(
+                    toPlannerPackages(node),
+                    CONTAINER_TYPE_SPECS[node.containerType],
+                  )
+                  return (
+                    <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-[#475569] tabular-nums">
+                      <span>Items: <strong className="text-[#0F172A]">{node.items.length}</strong></span>
+                      <span>Vol: <strong className="text-[#0F172A]">{plan.volumeUtilizationPct.toFixed(1)}%</strong></span>
+                      <span>Weight: <strong className="text-[#0F172A]">{plan.totalWeightKg.toLocaleString()} kg</strong></span>
+                    </div>
+                  )
+                })()}
 
                 <select
                   value={pane.selectedId}

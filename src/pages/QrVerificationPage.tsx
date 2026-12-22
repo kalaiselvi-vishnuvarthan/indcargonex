@@ -628,7 +628,7 @@ export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E8F0]">
-              {sortedChecklist.map((pkg) => {
+              {sortedChecklist.map((pkg, rowIdx) => {
                 const isRecent = recentTopIds[0] === pkg?.id
                 const sMatch = Boolean(authUser?.uid && pkg?.assignedSenderUid === authUser.uid)
                 const rMatch = Boolean(authUser?.uid && pkg?.assignedReceiverUid === authUser.uid)
@@ -636,7 +636,7 @@ export const QrVerificationPage: React.FC<QrVerificationPageProps> = ({
                 const safeStop = pkg?.stopNumber ?? 1
                 return (
                   <tr
-                    key={pkg?.id || Math.random()}
+                    key={pkg?.id || `pkg-row-${rowIdx}`}
                     onClick={() => pkg && onSelectPackage(pkg)}
                     className={`cursor-pointer transition-colors hover:bg-[#F8FAFC] ${
                       isRecent ? 'bg-[#ECFDF5]/60' : ''
